@@ -114,6 +114,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--stuck-key-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { InputEngine.shared.debugPressWithoutRelease(.escape) }
         }
+        // `--stuck-mouse-demo`（调试用）：3 秒后假装鼠标左键的「松开」丢了
+        if CommandLine.arguments.contains("--stuck-mouse-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { InputEngine.shared.debugMouseDownWithoutRelease() }
+        }
         if CommandLine.arguments.contains("--roam-now") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.roam.goOutNow() }
         }

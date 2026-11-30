@@ -72,6 +72,9 @@ final class InputEngine {
     /// 每个键是什么时候按下的（核对卡住的键用）
     private var keyDownTimes: [PhysicalKey: CFTimeInterval] = [:]
     private var lastStuckCheck: CFTimeInterval = 0
+    /// 鼠标每个键（0 左、1 右、2 其他）是什么时候按下的（核对卡住的鼠标键用）
+    private var mouseDownTimes: [Int: CFTimeInterval] = [:]
+    private var lastMouseStuckCheck: CFTimeInterval = 0
     /// 按下多久之后才核对：短按不用查，也免得和系统状态的更新时差打架
     private static let stuckCheckGrace: CFTimeInterval = 0.4
     /// 多久核对一次
@@ -216,6 +219,7 @@ final class InputEngine {
             recentKeyTimes.removeAll { now - $0 > 12.0 }
         }
         releaseStuckKeys(now: now)
+        releaseStuckMouseButtons(now: now)
     }
 
     // MARK: - Stuck Keys
@@ -264,6 +268,39 @@ final class InputEngine {
     /// 调试用（`--stuck-key-demo`）：假装硬件只报了按下、松开丢了，看兜底能不能把它松开
     func debugPressWithoutRelease(_ key: PhysicalKey) {
         setKeyState(key, isDown: true, fromHID: true)
+    }
+
+    /// 调试用（`--stuck-mouse-demo`）：假装鼠标左键只报了按下、松开丢了
+    func debugMouseDownWithoutRelease() {
+        updateMouseButton(0, isDown: true)
+    }
+
+    // MARK: - Stuck Mouse Buttons
+
+    /// 鼠标的「松开」也会丢：触控板轻点（只有事件监听收得到，没有硬件按键）的那一下监听正好被系统暂停、
+    /// 主线程卡了一下……按下记着、松开没来，小猫的爪子就一直压在鼠标上，等你下次点击才抬起来。
+    /// 和键盘一样，每 0.25 秒问一下系统：按着超过 0.4 秒的鼠标键现在是不是真的还按着
+    private func releaseStuckMouseButtons(now: CFTimeInterval) {
+        guard leftMouseDown || rightMouseDown || otherMouseDown,
+              now - lastMouseStuckCheck >= Self.stuckCheckInterval else { return }
+        lastMouseStuckCheck = now
+        for (button, down) in [(0, leftMouseDown), (1, rightMouseDown), (2, otherMouseDown)] where down {
+            guard now - (mouseDownTimes[button] ?? now) > Self.stuckCheckGrace, !isMouseReallyDown(button) else {
+                continue
+            }
+            NSLog("CoolCat: 松开卡住的鼠标键 %d（系统里已经没按着了）", button)
+            updateMouseButton(button, isDown: false)
+        }
+    }
+
+    /// 系统眼里这个鼠标键现在是不是按着（不需要任何权限）。「其他键」是中键和侧键合在一起的，有一个按着就算
+    private func isMouseReallyDown(_ button: Int) -> Bool {
+        let state = { (button: CGMouseButton) in CGEventSource.buttonState(.combinedSessionState, button: button) }
+        switch button {
+        case 0: return state(.left)
+        case 1: return state(.right)
+        default: return state(.center) || NSEvent.pressedMouseButtons & ~0b111 != 0
+        }
     }
 
     // MARK: - Layer 1: IOHIDManager (Raw Kernel HID — Best for Games + IME)
@@ -439,6 +476,8 @@ final class InputEngine {
 
     private func handleCGEvent(type: CGEventType, event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // 暂停的这段时间里的按键、鼠标事件都收不到：留个记录，卡键时好查
+            NSLog("CoolCat: 事件监听被系统暂停（%@），重新打开", type == .tapDisabledByTimeout ? "超时" : "用户输入")
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
@@ -586,6 +625,7 @@ final class InputEngine {
         }
         if prev != isDown {
             let now = CACurrentMediaTime()
+            mouseDownTimes[button] = isDown ? now : nil
             lastMouseMoveTime = now
             if isDown { lastMouseClickTime = now }
             onMouseClick?(button, isDown)
