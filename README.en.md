@@ -25,7 +25,7 @@ A little cat that lives in the corner of your Mac desktop. It types along with y
 - 🐾 **Roams your whole screen** — when you're idle it hops off the keyboard, sprints around as a bouncy chibi, treats window tops like tables to jump between (climbing the frame when they're too high), chases your cursor, knocks your pen off a window, peeks from screen edges, curls up for naps, and runs back as soon as you type ([more](#-roaming)).
 - 🍅 **Pomodoro timer** — start a 25 / 45 / 15-minute pomodoro from the menu: the cat curls up atop your front window with a tomato timer by its nose and a countdown in the menu bar, then wakes and holds up a sign telling you to take a break ([more](#-pomodoro)).
 - 👟 **Kick files away** — right-click a file in Finder and pick “CoolCat 小猫踢飞（移到废纸篓）”: the file drops from its spot, the cat runs over (leaping to another display if needed) and kicks it spinning off the screen; select several and it kicks them one by one, nearest first. It only goes to the Trash, so you can always put it back ([more](#-kick-files-away)).
-- 🏠 **Visiting** — name your cat: with colleagues on the same network who run CoolCat, your cat decides on its own to walk off your screen and wander around theirs, and their cat hops in on yours with its name above its head, greeting your cat first. You can also have your cat carry a one-line note over and hold it up for them. Nobody has to approve anything ([more](#-visiting)).
+- 🏠 **Visiting** — name your cat: with colleagues on the same network who run CoolCat, your cat decides on its own to walk off your screen and wander around theirs, and their cat hops in on yours with its name above its head, greeting your cat first. You can also have your cat carry a one-line note over and hold it up for them; when a colleague's cat drops by, click it to bop it, tug its tail, feed it a fish snack or tie it up, and cats hold grudges and remember kindness. Nobody has to approve anything ([more](#-visiting)).
 - 🤖 **Claude Code integration** — one-click hooks; a bubble shows *project · action · elapsed* per session, the cat waves when a session needs your approval — and if you're looking at another window, [holds up a sign](#-agent-sign) on it — and throws confetti when it is done.
 - ⌨️ **Codex integration** — one-click hooks in `~/.codex/hooks.json` (trust them once via `/hooks` in Codex); Codex sessions share the bubble with Claude Code, marked by a blue spinner.
 - 🎙 **Meeting mode** — headset when the mic is on, a "shh" when you type too loudly, a quick face wash before the camera turns on.
@@ -67,6 +67,15 @@ After 30 seconds without typing the cat leaves its keyboard and wanders around i
   <img src="assets/coolcat/gallop.en.png" alt="Chibi cat: walk, sprint, skid stop and turn" />
 </p>
 
+- **Messing with guests** — rest the pointer on a visiting cat for a moment, then click (left or right) for a menu. Quick clicks still pass through, so you can drag the window it's sitting on:
+  - 👊 bop: it sees stars, then runs home in tears;
+  - 😈 tug its tail: it puffs up, jumps, and shakes it off;
+  - 🐟 fish snack: it sits down to eat, a little heart pops up, and it stays 30 seconds longer;
+  - 🪢 tie it up: a little stake goes in next to it and it struggles back and forth around it, with the time left on its name tag (10 minutes at most). You can untie it any time; it's also untied when time runs out or a meeting starts, and it runs home the moment it's free. While tied up, its owner can't call it back from the menu (the menu shows the minutes left); but a meeting, Claude Code / Codex waiting for approval, a file to kick or a pomodoro on their side makes the cat snap the rope and run home, and quitting CoolCat or dropping off the network snaps it too.
+
+  Its owner gets a bubble for each (“👊 你家猫在「name」家挨了一拳 😿”), and another one when the cat gets home, about how the trip went. With a colleague on an older version, bop / tug / feed play only on your screen and tying up is greyed out.
+- **Fish buys time** — each fish snack keeps the guest 30 seconds longer, up to a minute in total.
+- **Grudges and kindness** — after being bopped, tugged or tied up at someone's place, your cat isn't keen on going back there for an hour and often just stays home; a fish snack makes it fonder of that place (and one fish is enough to forgive). The menu shows “😾” or “🐟×2” next to a colleague's name. All of this is in memory only and forgotten on quit.
 - **Comes back when needed** — typing sends it running home (a napping cat wakes with a start); it stays home during meetings or snacks, sticks to the keyboard dancing along while music plays (and gallops back if a song starts mid-walk), and comes back to remind you when Claude Code / Codex is waiting for your approval (or, if you're busy in another window, runs over and [holds up a sign](#-agent-sign)). After 10 minutes away from the keyboard it stops wandering and naps at its seat.
 
 Turn roaming (or just the knocking) off under *Settings → Interaction*, where preview buttons trigger a walk, a peek, window hops, a nap or a knock-off on demand.
@@ -134,7 +143,7 @@ Cats can visit each other between colleagues. It's on by default — no setup an
 - **Comes back when needed** — a meeting, Claude Code / Codex waiting for approval, a file to kick, a pomodoro starting, or turning visiting off brings your cat home at once, and the guest on the other side leaves right away. If either Mac goes to sleep or drops off the network, both cats head home.
 - **No guest limit** — several colleagues' cats can come over at once and line up to say hi, and your home still takes guests while your own cat is out. A knock is only turned away while you're in a meeting (you may be sharing your screen) or when four guest cats are already on screen.
 
-Discovery happens over Bonjour on the local network only, with no server involved. The only thing exchanged is the cat's card: name, breed, coat, eye color and accessories — never your computer name, screen contents or anything else. On first launch macOS asks for *Local Network* access; if it's denied, settings tell you where to allow it. To opt out, turn it off under *Settings → Interaction → 串门 🏠*.
+Discovery happens over Bonjour on the local network only, with no server involved. The only things exchanged are the cat's card (name, breed, coat, eye color and accessories), letters you write, and what you did to a visiting cat (bop, tug, feed, tie up, and for how long) — never your computer name, screen contents or anything else. On first launch macOS asks for *Local Network* access; if it's denied, settings tell you where to allow it. To opt out, turn it off under *Settings → Interaction → 串门 🏠*.
 
 *Settings → Interaction → 串门* lists the colleagues found on your network with a button to visit right away; *客人预览* (guest preview) fakes a visit from a cat called 阿橘 without any network, so you can see it immediately.
 
@@ -185,7 +194,7 @@ macOS 11+ (real-time beat tracking needs macOS 14.2+).
 
 Requires *Input Monitoring*; *Screen & System Audio Recording* is optional and only used to analyze the music player's audio in memory. Package with `scripts/package-macos.sh`. The UI is in Simplified Chinese.
 
-Debug flags: `--visit-demo` fakes a colleague's cat visiting (no network), `--letter-demo` fakes one bringing a letter, `--send-letter <text>` sends a letter to the first colleague found; `--visit-peer` visits the first colleague found. `--focus-now --focus-seconds 40` runs a whole pomodoro cycle in a couple of minutes (without counting it or adding bond points); `--kick-file <path> [--kick-at x,y]` (repeat `--kick-file` for several) has the cat kick those files two seconds after launch (it really goes to the Trash), popping out at the given screen point.
+Debug flags: `--visit-demo` fakes a colleague's cat visiting (no network), `--letter-demo` fakes one bringing a letter, `--send-letter <text>` sends a letter to the first colleague found; `--visit-peer [name]` visits the first colleague found (or the one with that name); `--prank-demo feed,bully,leash,unleash,hit` brings in a demo cat if nobody is visiting, then does one thing to the first guest every 6 seconds; `--render-visitor-looks <out.png>` renders a few frames of each action to one image without opening a window; `--log-notices` also prints visit bubbles to stdout. `--focus-now --focus-seconds 40` runs a whole pomodoro cycle in a couple of minutes (without counting it or adding bond points); `--kick-file <path> [--kick-at x,y]` (repeat `--kick-file` for several) has the cat kick those files two seconds after launch (it really goes to the Trash), popping out at the given screen point.
 
 For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to log lock stats, tempo candidates and track titles every 5 seconds.
 
@@ -195,7 +204,7 @@ For beat diagnostics, launch with `open -a CoolCat --args --beat-log <file>` to 
 - System audio is limited to the music player and analyzed in memory only.
 - Agent hooks send only event names, tool names and the project folder name to the local cat — never prompts or code.
 - Roaming reads window positions and sizes to find places to stand, never window contents, and needs no screen-recording permission.
-- Visiting is on by default (you can turn it off): it only uses Bonjour on the local network to find colleagues running CoolCat, exchanges just the cat's name and looks, and involves no server.
+- Visiting is on by default (you can turn it off): it only uses Bonjour on the local network to find colleagues running CoolCat, exchanges just the cat's name and looks, letters and what happened to a visiting cat, and involves no server.
 - Kicking files only happens after you pick files and a menu item, and only moves those files to the Trash (they can be put back). The Finder automation permission is used for nothing else.
 - No network access, no update checks.
 

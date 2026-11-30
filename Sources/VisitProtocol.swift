@@ -73,6 +73,7 @@ struct CatProfile: Codable, Equatable {
 ///     客人的猫走出自家屏幕 → enter（我出门了）→ 主人家屏幕边跳进来一只猫
 ///     客人家有急事 → recall（快回来）→ 主人家的客人猫跑出屏幕
 ///     送信：主人看到信了 → read（主人家发给客人：信看到了）
+///     主人家揍 / 揪尾巴 / 喂鱼 / 拴住 / 解开了客人猫 → happened（告诉客人：你家猫在这边遇到了什么）
 ///     客人猫离开主人家屏幕 → bye（它走了）→ 客人家的猫从屏幕边走回来
 ///
 /// 兼容规则：只加不删。新加的关联值一律可选（旧版本发来的消息里没有它，解出来是 nil；旧版本收到多出来的字段直接忽略），
@@ -87,6 +88,9 @@ enum VisitMessage: Codable, Equatable {
     case recall
     /// 主人看到信了（第 2 版起，只发给送信的客人）
     case read
+    /// 主人家对客人猫做了什么（第 3 版起，只发给第 3 版以上的客人）：event 是 VisitEvent 的原始值，
+    /// seconds 是拴多久（只有拴起来时有）。不认识的 event 直接忽略
+    case happened(event: String, seconds: Double? = nil)
     case bye
 
     /// 一条消息一行 JSON（以换行分隔，TCP 上按行拆）
@@ -142,10 +146,12 @@ enum VisitBusyReason: String {
 
 enum VisitService {
     /// 串门协议的版本（敲门时带上，Bonjour 登记里也写着）：
-    /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）
-    static let protocolVersion = 2
+    /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）；3 = 互动（主人家发 happened）
+    static let protocolVersion = 3
     /// 收得了信的最低版本
     static let lettersSince = 2
+    /// 收得了 happened（知道自家猫被揍、被拴）的最低版本：更旧的客人不发，也不能拴（它那边到点会把猫叫回去）
+    static let eventsSince = 3
     static let versionKey = "v"
     /// 局域网里互相发现用的 Bonjour 服务类型（Info.plist 的 NSBonjourServices 里也要写）
     static let type = "_coolcat._tcp"

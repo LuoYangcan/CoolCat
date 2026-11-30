@@ -13,8 +13,9 @@ extension VisitCompanion {
                 tripEnded(notice: "「\(current.hostName)」没开门，下次再去")
             case .going where waited > Self.goingTimeout:
                 recall()
-            case .away where waited > Self.awayTimeout:
-                recall()
+            // 被拴住了：拴到点再多等 90 秒（松开后还要跑出对方的屏幕）
+            case .away where now > max(current.since + Self.awayTimeout, (current.leashedUntil ?? 0) + 90):
+                recall(force: true)
             default:
                 break
             }
@@ -59,13 +60,13 @@ extension VisitCompanion {
     ///   - canPlay: 现在方便玩（没开会、agent 没在等你、没开番茄钟、没在踢文件、自家猫没出门）
     ///   - userBusy: 你正在打字：玩够最少的时间就回座位
     func updatePlaydate(now: CFTimeInterval, canPlay: Bool, userBusy: Bool) -> Bool {
-        let hasGuest = visitors.contains { !$0.leaving && !$0.roam.isHome && !$0.isCourier }
+        let hasGuest = visitors.contains { !$0.leaving && !$0.roam.isHome && !$0.isCourier && $0.leash == nil }
         return playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
     }
 
     /// 自家猫的玩伴：离它最近的那只客人猫（正要走的不算）
     func playmateForHost(near cat: CGPoint) -> RoamPlaymate? {
-        let guests = visitors.filter { !$0.leaving && !$0.roam.isHome && !$0.isCourier }
+        let guests = visitors.filter { !$0.leaving && !$0.roam.isHome && !$0.isCourier && $0.leash == nil }
         guard let nearest = guests.min(by: { abs($0.roam.pos.x - cat.x) < abs($1.roam.pos.x - cat.x) }) else {
             return nil
         }
@@ -87,7 +88,9 @@ extension VisitCompanion {
             let queue = visitors.prefix(index).filter { $0.edge == current.edge }.count
             current.greetSpot = VisitGreeting.spot(host: host, hostCat: home.cat, from: current.edge, queue: queue)
         }
-        if CACurrentMediaTime() - current.arrived > Self.maxStay { current.leaving = true }
+        let now = CACurrentMediaTime()
+        // 拴着的不到点不走（绳子松了才走）
+        if now - current.arrived > Self.maxStay && current.leash == nil { current.leaving = true }
         var world = host
         world.seat = CGPoint(x: seatX, y: floor.y)
         world.homeRect = CGRect(x: seatX, y: floor.y, width: 1, height: 1)
@@ -107,16 +110,21 @@ extension VisitCompanion {
         world.playmate = current.leaving || current.isCourier ? nil : home.playmate
         // 送信：去你最前面那扇窗口顶上举牌
         world.signTarget = current.isCourier && !current.leaving ? home.letterSpot : nil
-        let events = current.roam.update(dt: dt, world: world)
-        current.speed = dt > 0 ? (current.roam.pos.x - before.x) / dt : 0
-        checkLetter(&current, keyIdle: home.keyIdle, now: CACurrentMediaTime())
+        // 被揍、吃鱼、拴着：漫游先停，画面由互动接管
+        let look = stepActions(&current, host: host, now: now, time: time)
+        let events = look == nil ? current.roam.update(dt: dt, world: world) : []
+        current.speed = dt > 0 && look == nil ? (current.roam.pos.x - before.x) / dt : 0
+        checkLetter(&current, keyIdle: home.keyIdle, now: now)
         visitors[index] = current
         let sign = current.isCourier && current.roam.isHoldingSign
             ? VisitLetter.signLines(from: current.profile.displayName, text: current.letter ?? "") : []
         // 叼着信进门；举起来了就不叼了
         let carrying: Trinket? = current.isCourier && !current.roam.isHoldingSign ? .letter : nil
+        let tag = current.leash.map { " · 拴着 " + VisitorLeash.countdown($0.remaining(at: now)) } ?? ""
+        let decor = VisitorDecor(signLines: sign, trinket: carrying, look: look, base: current.leash?.stake,
+                                 tagSuffix: tag, clickable: !current.isCourier && !current.leaving)
         current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale, time: time,
-                            signLines: sign, trinket: carrying)
+                            decor: decor)
         return events
     }
 

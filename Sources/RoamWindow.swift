@@ -44,33 +44,69 @@ final class RoamWindow: NSPanel {
 
 // MARK: - Visitor
 
+/// 客人猫这一帧除了漫游本身之外还要画什么
+struct VisitorDecor {
+    /// 送信的猫举着的牌子（举着牌时不顶名字牌：牌子第一行就写着是谁的信）
+    var signLines: [String] = []
+    /// 嘴里叼着的东西（送信时的信封）
+    var trinket: Trinket?
+    /// 被揍、被拴：这一帧的姿势和特效（nil = 照漫游画）
+    var look: VisitorLook?
+    /// 拴着时以木桩为准（nil = 漫游的位置）
+    var base: CGPoint?
+    /// 名字牌后面再加一段（拴着时的倒计时）
+    var tagSuffix = ""
+    /// 能点（右键出菜单）：只有鼠标在猫身上时窗口才接鼠标，别的地方照样点穿
+    var clickable = false
+}
+
 extension RoamWindow {
     /// 串门来的客人猫：照它的名片画，头上顶着名字，摆到它现在的位置；它跳出屏幕了（回到「家」）就收起来
-    /// - Parameters:
-    ///   - signLines: 送信的猫举着的牌子（举着牌时不顶名字牌：牌子第一行就写着是谁的信）
-    ///   - trinket: 嘴里叼着的东西（送信时的信封）
     func show(_ roam: RoamDirector, as profile: CatProfile, petScale: CGFloat, time: CGFloat,
-              signLines: [String] = [], trinket: Trinket? = nil) {
+              decor: VisitorDecor = VisitorDecor()) {
         let window = self
         guard !roam.isHome else {
             if window.isVisible { window.orderOut(nil) }
             return
         }
-        let anchor = roam.climbWallOnRight.map { CatRenderer.climbAnchor(wallOnRight: $0) } ?? CatRenderer.walkerFeet
-        window.place(feet: roam.pos, scale: petScale, anchor: anchor)
+        let signLines = decor.signLines
+        let unit = petScale * CatRenderer.walkerArtScale
+        let look = decor.look
+        let base = decor.base ?? roam.pos
+        let feet = look.map { CGPoint(x: base.x + $0.offset.x * unit, y: base.y + $0.offset.y * unit) } ?? base
+        let anchor = look == nil ? roam.climbWallOnRight.map { CatRenderer.climbAnchor(wallOnRight: $0) }
+            ?? CatRenderer.walkerFeet : CatRenderer.walkerFeet
+        window.place(feet: feet, scale: petScale, anchor: anchor)
         window.walkerView.visitor = profile
-        window.walkerView.nameTag = signLines.isEmpty ? profile.displayName : nil
-        window.walkerView.pose = CatRenderer.WalkerPose(
+        window.walkerView.nameTag = signLines.isEmpty ? profile.displayName + decor.tagSuffix : nil
+        window.walkerView.effects = look?.effects ?? []
+        var pose = CatRenderer.WalkerPose(
             pose: roam.pose, phase: roam.gaitPhase, facing: roam.facing, air: roam.airProgress, time: time,
             blink: time.truncatingRemainder(dividingBy: 3.7) < 0.13, peekEdge: roam.peekEdge,
             peekReveal: roam.peekReveal,
             sink: roam.sinkDepth, curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
-            signLines: signLines, shake: roam.shakeProgress, tap: roam.tapProgress, trinket: trinket,
+            signLines: signLines, shake: roam.shakeProgress, tap: roam.tapProgress, trinket: decor.trinket,
             runBlend: roam.runBlend, moveBlend: roam.moveBlend,
             crouchProgress: roam.crouchProgress, landProgress: roam.landProgress, skidding: roam.isSkidding,
             turnScale: roam.turnScale
         )
-        window.walkerView.clip = Self.visitorClip(for: roam, frame: window.frame, petScale: petScale)
+        if let look { pose.apply(look) }
+        window.walkerView.pose = pose
+        // 被拴着、在演反应时不在屏幕边，不用裁
+        let clip = look == nil ? Self.visitorClip(for: roam, frame: window.frame, petScale: petScale) : nil
+        window.walkerView.clip = clip
+        // 鼠标在猫身上停一小会儿才接鼠标（点了出菜单），别的时候照样点穿：
+        // 猫常坐在窗口标题栏上，你一晃而过去拖窗口、点红绿灯，不会点到猫
+        let body = CGRect(x: feet.x - 40 * unit, y: feet.y, width: 80 * unit, height: 72 * unit)
+        let view = window.walkerView
+        let now = CACurrentMediaTime()
+        if decor.clickable && body.contains(NSEvent.mouseLocation) {
+            if view.hoverSince == nil { view.hoverSince = now }
+        } else {
+            view.hoverSince = nil
+        }
+        let capture = view.hoverSince.map { now - $0 >= RoamView.hoverToClick } ?? false
+        if window.ignoresMouseEvents == capture { window.ignoresMouseEvents = !capture }
         window.walkerView.needsDisplay = true
         if !window.isVisible { window.orderFrontRegardless() }
     }
@@ -95,6 +131,17 @@ final class RoamView: NSView {
     var visitor: CatProfile?
     /// 顶在头上的名字牌（客人猫）
     var nameTag: String?
+    /// 被揍、被拴时画在猫身上的特效（VisitorEffectArt）
+    var effects: [VisitorEffect] = []
+    /// 点了客人猫（左键、右键都算）：弹出互动菜单
+    var onClick: ((NSEvent) -> Void)?
+    /// 鼠标从什么时候开始停在客人猫身上；停够 hoverToClick 才接鼠标
+    var hoverSince: CFTimeInterval?
+    static let hoverToClick: CFTimeInterval = 0.4
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?(event) }
+    override func rightMouseDown(with event: NSEvent) { onClick?(event) }
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -112,9 +159,12 @@ final class RoamView: NSView {
             case .bottom: ctx.clip(to: CGRect(x: 0, y: 0, width: w, height: max(0, clip.at)))
             }
         }
+        // 木桩在猫后面；金星、小鱼干在猫前面
+        drawEffects(in: ctx, front: false)
         CatRenderer.drawing(as: visitor) {
             CatRenderer.drawWalker(in: ctx, pose: pose)
         }
+        drawEffects(in: ctx, front: true)
         if let nameTag, !nameTag.isEmpty {
             drawNameTag(nameTag, in: ctx)
         }

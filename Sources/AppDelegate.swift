@@ -707,10 +707,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if roamClockStart == 0 { roamClockStart = now }
         // `--roam-ignore-keys`（调试用）：漫游逻辑当作一直没人打字，方便在打字时实机观察整段行为
         let keyIdle = ignoreKeysForRoaming ? 1000 : now - max(engine.lastKeyActivityTime, roamClockStart)
-        // 在同事家串门时家里有事：开会、agent 等你、要踢文件、开了番茄钟、关了串门 —— 叫它回来
+        // 在同事家串门时家里有事：开会、agent 等你、要踢文件、开了番茄钟、关了串门 —— 叫它回来（被拴着也挣断绳子回来）
         if visits.isOut && (physics.isInMeeting || physics.agentNeedsYou || fileKick.isBusy
                             || focus.timer.phase == .focusing || !settings.visits) {
-            visits.recall()
+            visits.recallUrgently()
         }
         let signTarget = updateSignTarget(screen: screen, keyIdle: keyIdle, now: now)
         let focusSpot = focus.focusSpot(surfaces: roamSurfaces, screen: screen, now: now)
@@ -909,7 +909,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 串门
 
     private func setupVisits() {
-        visits.onNotice = { [weak self] text in self?.overlayWindow.catView.physics.showNotice(text) }
+        // `--log-notices`（调试用）：串门的气泡同时打到标准输出，联调时对着看
+        let logNotices = CommandLine.arguments.contains("--log-notices")
+        visits.onNotice = { [weak self] text in
+            if logNotices {
+                print("[notice] \(text)")
+                fflush(stdout)
+            }
+            self?.overlayWindow.catView.physics.showNotice(text)
+        }
         // 开会时（可能在共享屏幕）、小猫藏起来时不接待客人
         visits.busyReason = { [weak self] in
             guard let self else { return nil }
@@ -918,9 +926,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return self.overlayWindow.catView.physics.isInMeeting ? .meeting : nil
         }
         applyVisitSettings()
+        setupVisitDebugFlags()
+    }
+
+    /// 串门的调试参数：演示客人、送信、逗猫、指定去谁家
+    private func setupVisitDebugFlags() {
         // `--visit-demo`（调试用）：启动 2 秒后假装来了一只同事的猫（不走网络）
         if CommandLine.arguments.contains("--visit-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoVisitor() }
+        }
+        // `--prank-demo feed,bully,leash,hit`（调试用）：没有客人就来一只演示客人猫，每隔 6 秒对第一只客人猫做一件事
+        if let flag = CommandLine.arguments.firstIndex(of: "--prank-demo"), flag + 1 < CommandLine.arguments.count {
+            let actions = CommandLine.arguments[flag + 1].split(separator: ",")
+                .compactMap { VisitEvent(rawValue: String($0)) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                if self?.visits.hasVisitors == false { self?.visits.demoVisitor() }
+            }
+            for (step, action) in actions.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8 + Double(step) * 6) { [weak self] in
+                    self?.visits.demoAction(action)
+                }
+            }
         }
         // `--letter-demo`（调试用）：启动 2 秒后假装「阿橘」叼着信来了（不走网络）
         if CommandLine.arguments.contains("--letter-demo") {
@@ -936,9 +962,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         // `--visit-peer`（调试用）：一找到同事就去串门
-        if CommandLine.arguments.contains("--visit-peer") {
+        // 后面跟着名字就只去那一家（局域网里有真同事时，别跑去打扰人家）
+        if let flag = CommandLine.arguments.firstIndex(of: "--visit-peer") {
+            let next = flag + 1 < CommandLine.arguments.count ? CommandLine.arguments[flag + 1] : nil
+            let only = next.flatMap { $0.hasPrefix("--") ? nil : $0 }
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
-                guard let self, let peer = self.visits.peers.first else { return }
+                guard let self, let peer = self.visits.peers.first(where: { only == nil || $0.name == only }) else {
+                    return
+                }
                 timer.invalidate()
                 self.visits.visit(peer)
             }
@@ -1018,13 +1049,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !CatSettings.shared.visits {
             add("打开串门（和局域网里同事的猫互相串门）", #selector(enableVisitsFromMenu))
+        } else if let left = visits.leashedLeft {
+            add("🪢 小猫在同事家被拴住了，还有 \(VisitorLeash.countdown(left))", nil)
         } else if visits.isOut {
             add("叫小猫回来", #selector(recallFromMenu))
         } else if visits.peers.isEmpty {
             add("局域网里还没找到同事的猫", nil)
         } else {
             for peer in visits.peers {
-                add("去「\(peer.name)」家串门", #selector(visitFromMenu(_:)), peer: peer.id)
+                // 记仇 😾 / 吃过鱼 🐟×n：小猫自己挑去谁家时会照这个
+                add("去「\(peer.name)」家串门" + visits.memory.badge(for: peer.id, at: Date()),
+                    #selector(visitFromMenu(_:)), peer: peer.id)
                 // 对方还是第 1 版：收不了信（发过去会当普通串门，信就丢了）
                 add(peer.acceptsLetters ? "　✉️ 给「\(peer.name)」送信…" : "　✉️ 「\(peer.name)」的版本太旧，收不了信",
                     peer.acceptsLetters ? #selector(letterFromMenu(_:)) : nil, peer: peer.id)
@@ -1051,7 +1086,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyVisitSettings()
     }
 
-    @objc private func recallFromMenu() { visits.recall() }
+    @objc private func recallFromMenu() { visits.recall(byUser: true) }
 
     @objc private func visitFromMenu(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
