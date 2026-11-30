@@ -57,6 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var availableAssetURL: URL?
     private var isUpdating = false
     private var isHandingOverToNewerCopy = false
+    private let statePublisher = CatStatePublisher()
+    private var lastStateCheck: CFTimeInterval = 0
 
     private var currentAppVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
@@ -216,6 +218,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupFileKick()
         setupVisits()
 
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleAgentControlCommand(_:)),
+            name: AgentControlBridge.notificationName,
+            object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
+        publishStateSnapshot(now: CACurrentMediaTime(), force: true)
+
         if Self.updateChecksEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
                 self?.checkForUpdates(manual: false)
@@ -226,6 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Quitting during launch because a newer copy is running: leave its stats alone.
         if isHandingOverToNewerCopy { return }
+        DistributedNotificationCenter.default().removeObserver(self)
+        statePublisher.markStopped(appearance: currentAppearanceSnapshot())
         renderTimer?.invalidate()
         InputEngine.shared.flushStats()
         InputEngine.shared.stop()
@@ -370,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.updateRoaming(dt: dt, now: now)
             view.updateHoverAndClickThrough()
             view.needsDisplay = true
+            self.publishStateSnapshot(now: now)
         }
         RunLoop.main.add(timer, forMode: .common)
         renderTimer = timer
@@ -523,6 +537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // 藏起来后每帧的循环停了：串门的猫叫回来，客人送走（不然它们卡在半路）
             visits.sendEveryoneHome()
         }
+        publishStateSnapshot(now: CACurrentMediaTime(), force: true)
     }
 
     // MARK: - 满屏漫游
@@ -1932,5 +1947,169 @@ extension AppDelegate: SettingsHost {
                 roam.goOutNow()
             }
         }
+    }
+}
+
+// MARK: - Agent Control & State Publishing
+
+extension AppDelegate {
+    @objc private func handleAgentControlCommand(_ note: Notification) {
+        guard let json = note.userInfo?["json"] as? String,
+              let data = json.data(using: .utf8),
+              let msg = try? JSONDecoder().decode(AgentControlMessage.self, from: data) else { return }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let settings = CatSettings.shared
+            var visitNeedsRefresh = false
+
+            if msg.reloadPets {
+                PetLibrary.shared.reloadCustomPets()
+                if let id = msg.invalidatedPetID {
+                    CoatThumbnails.shared.invalidate(petID: id)
+                } else {
+                    CoatThumbnails.shared.invalidateCustom()
+                }
+                if let activeID = settings.customPetID {
+                    if let activePet = PetLibrary.shared.pet(id: activeID) {
+                        if settings.coatTheme != activePet.style.baseCoat {
+                            settings.coatTheme = activePet.style.baseCoat
+                        }
+                        if msg.invalidatedPetID == nil || msg.invalidatedPetID == activeID {
+                            visitNeedsRefresh = true
+                        }
+                    } else {
+                        PetLibrary.shared.select(nil)
+                        visitNeedsRefresh = true
+                    }
+                }
+            }
+
+            if let petID = msg.selectPetID, let pet = PetLibrary.shared.pet(id: petID) {
+                PetLibrary.shared.select(pet)
+                visitNeedsRefresh = true
+            } else if let coatRaw = msg.selectClassicCoat, let coat = CatCoatTheme.parse(coatRaw) {
+                self.selectCoat(coat)
+                visitNeedsRefresh = true
+            }
+
+            if let name = msg.catName {
+                settings.catName = CatProfile.cleanName(name)
+                visitNeedsRefresh = true
+            }
+            if let accRaw = msg.accessory, let acc = CatAccessory.parse(accRaw) {
+                settings.accessory = acc
+                visitNeedsRefresh = true
+            }
+            if let eyeRaw = msg.eyeTheme, let eye = EyeColorTheme.parse(eyeRaw) {
+                settings.eyeTheme = eye
+                visitNeedsRefresh = true
+            }
+            if let kbRaw = msg.keyboardTheme, let kb = KeyboardTheme.parse(kbRaw) {
+                settings.keyboardTheme = kb
+            }
+            if let scale = msg.scale {
+                self.applyScale(CGFloat(max(0.5, min(2.0, scale))))
+            }
+
+            if visitNeedsRefresh {
+                self.visitSettingsChanged()
+            }
+            self.overlayWindow.catView.needsDisplay = true
+            self.roamWindow?.walkerView.needsDisplay = true
+            self.publishStateSnapshot(now: CACurrentMediaTime(), force: true)
+        }
+    }
+
+    private func currentAppearanceSnapshot() -> CatStateSnapshot.Appearance {
+        let settings = CatSettings.shared
+        let pet = PetLibrary.shared.active
+        return CatStateSnapshot.buildAppearance(
+            catName: settings.catName,
+            coat: settings.coatTheme,
+            eye: settings.eyeTheme,
+            keyboard: settings.keyboardTheme,
+            accessory: settings.accessory,
+            scale: Double(settings.scale),
+            pet: pet,
+            isBuiltInPet: pet.map { PetLibrary.shared.isBuiltIn(id: $0.id) } ?? false
+        )
+    }
+
+    private func buildStateSnapshot() -> CatStateSnapshot {
+        let view = overlayWindow.catView
+        let p = view.physics
+        let activityMode: String = {
+            if !isPetVisible { return "hidden" }
+            if roam.isAwayVisiting { return "visiting_away" }
+            if !roam.isHome { return "roaming" }
+            return "seated"
+        }()
+
+        let agentActivities = p.claudeLines.map { line -> CatStateSnapshot.CodingAgentActivity in
+            let status: String
+            switch line.kind {
+            case .working: status = "working"
+            case .waiting: status = "waiting"
+            case .done: status = "done"
+            }
+            return CatStateSnapshot.CodingAgentActivity(
+                agent: line.agent.rawValue,
+                project: line.project,
+                status: status,
+                detail: line.detail,
+                elapsedSeconds: line.elapsed.map { Int($0.rounded(.down)) }
+            )
+        }
+
+        let focusState = CatStateSnapshot.FocusState(
+            phase: focus.timer.phase.apiName,
+            remainingSeconds: Int(focus.remaining.rounded(.up)),
+            completedToday: focus.timer.completedToday
+        )
+
+        let activity = CatStateSnapshot.Activity(
+            visible: isPetVisible,
+            mode: activityMode,
+            roamPose: (isPetVisible && !roam.isHome) ? roam.pose.apiName : nil,
+            holdingSign: roam.isHoldingSign,
+            dancing: p.danceAmount > 0.2,
+            danceMove: p.currentDanceMove?.apiName,
+            idleAction: p.currentIdleAction?.apiName,
+            listening: p.isListening,
+            inMeeting: p.micActive || p.cameraActive,
+            micActive: p.micActive,
+            cameraActive: p.cameraActive,
+            sleepy: p.sleepiness > 0.5,
+            focus: focusState,
+            codingAgents: agentActivities,
+            visitorsCount: visits.visitorCount
+        )
+
+        let bond = p.bond
+        let bondState = CatStateSnapshot.BondState(
+            level: bond.level.level,
+            title: bond.level.title,
+            points: bond.points,
+            nextLevelPoints: bond.nextLevel?.threshold,
+            petsTotal: p.totalPetSessions,
+            fedToday: p.feedLog.count,
+            feedDailyLimit: FeedLog.dailyLimit
+        )
+
+        return CatStateSnapshot(
+            running: true,
+            pid: ProcessInfo.processInfo.processIdentifier,
+            updatedAt: "",
+            appearance: currentAppearanceSnapshot(),
+            activity: activity,
+            bond: bondState
+        )
+    }
+
+    private func publishStateSnapshot(now: CFTimeInterval, force: Bool = false) {
+        guard force || now - lastStateCheck >= 0.25 else { return }
+        lastStateCheck = now
+        statePublisher.publish(buildStateSnapshot(), now: now, force: force)
     }
 }

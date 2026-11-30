@@ -121,6 +121,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/CatBond.swift"
     "$ROOT/Sources/CatAccessories.swift"
     "$ROOT/Sources/PetSpec.swift"
+    "$ROOT/Sources/AgentControl.swift"
     "$ROOT/Sources/CatRoam.swift"
     "$ROOT/Sources/CatWalker.swift"
     "$ROOT/Sources/CatWalkerKick.swift"

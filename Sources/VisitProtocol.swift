@@ -18,6 +18,8 @@ struct CatProfile: Codable, Equatable {
     var petID: String?
     /// CatAccessory.rawValue
     var accessory: String
+    /// 自定义猫的完整外观规格（本地自定义猫串门时携带，对方没有对应 JSON 也能画出来）
+    var petSpec: PetSpec? = nil
 
     /// 名字最长几个字：顶在头上的小牌子放得下
     static let maxNameLength = 12
@@ -30,17 +32,18 @@ struct CatProfile: Codable, Equatable {
         return kind.isEmpty ? "同事的猫" : kind
     }
 
-    init(name: String, breed: String, coat: String, eye: String, petID: String?, accessory: String) {
+    init(name: String, breed: String, coat: String, eye: String, petID: String?, accessory: String, petSpec: PetSpec? = nil) {
         self.name = name
         self.breed = breed
         self.coat = coat
         self.eye = eye
         self.petID = petID
         self.accessory = accessory
+        self.petSpec = petSpec
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, breed, coat, eye, petID, accessory
+        case name, breed, coat, eye, petID, accessory, petSpec
     }
 
     /// 名片是别的版本的 CoolCat 发来的：缺了的字段用默认值，多出来的字段不管。
@@ -53,6 +56,7 @@ struct CatProfile: Codable, Equatable {
         eye = try values.decodeIfPresent(String.self, forKey: .eye) ?? ""
         petID = try values.decodeIfPresent(String.self, forKey: .petID)
         accessory = try values.decodeIfPresent(String.self, forKey: .accessory) ?? ""
+        petSpec = try values.decodeIfPresent(PetSpec.self, forKey: .petSpec)
     }
 
     /// 去掉换行、制表符这些控制字符和首尾空白，太长的截断

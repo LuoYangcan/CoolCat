@@ -26,14 +26,14 @@ struct PetSpec: Codable, Equatable, Identifiable {
         }
     }
 
-    enum HeadShape: String, Codable {
+    enum HeadShape: String, Codable, CaseIterable {
         /// 圆脸（大多数猫）
         case round
         /// 楔形 / 倒三角（德文、东方短毛）：头顶平、颧骨宽、小尖下巴
         case wedge
     }
 
-    enum EarStyle: String, Codable {
+    enum EarStyle: String, Codable, CaseIterable {
         /// 普通立耳
         case pointed
         /// 折耳（苏格兰折耳）
@@ -96,15 +96,133 @@ struct PetSpec: Codable, Equatable, Identifiable {
     var accentColor: NSColor { HexColor.color(accent) }
     var eyeColor: NSColor { HexColor.color(eye) }
     var secondEyeColor: NSColor? { eye2.map(HexColor.color) }
+
+    static func isValidID(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 48 else { return false }
+        let scalars = id.unicodeScalars
+        guard let first = scalars.first else { return false }
+        let isStart = (first.value >= 97 && first.value <= 122) || (first.value >= 48 && first.value <= 57)
+        guard isStart else { return false }
+        return scalars.allSatisfy { s in
+            (s.value >= 97 && s.value <= 122) || (s.value >= 48 && s.value <= 57) || s.value == 95 || s.value == 45
+        }
+    }
+
+    /// 校验规格合法性，返回人类可读的错误列表（空数组 = 合法）
+    func validate() -> [String] {
+        var errors: [String] = []
+        if !Self.isValidID(id) {
+            errors.append("id 长度必须在 1...48 之间，只能包含小写字母、数字、'-'、'_'，且必须以小写字母或数字开头")
+        }
+
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.isEmpty || trimmedName.count > 24 {
+            errors.append("name 不能为空且长度不超过 24 个字符")
+        }
+
+        for (label, hex) in [("main", main), ("secondary", secondary), ("accent", accent), ("eye", eye)] {
+            if !HexColor.isValid(hex) {
+                errors.append("\(label) 必须是 6 位十六进制颜色（例如 \"#E9A15B\"）")
+            }
+        }
+        if let eye2, !HexColor.isValid(eye2) {
+            errors.append("eye2 必须是 6 位十六进制颜色（例如 \"#E8B64A\"）")
+        }
+
+        let numericRules: [(String, Double, ClosedRange<Double>)] = [
+            ("shape.earSize", shape.earSize, 0.5...2.0),
+            ("shape.bodyWidth", shape.bodyWidth, 0.5...1.6),
+            ("shape.tailWidth", shape.tailWidth, 0.5...1.8),
+            ("shape.headWidth", shape.headWidth, 0.7...1.5),
+            ("shape.earFlare", shape.earFlare, -0.3...0.9),
+            ("shape.eyeScale", shape.eyeScale, 0.6...1.5),
+            ("shape.headSize", shape.headSize, 0.65...1.35),
+            ("shape.limbWidth", shape.limbWidth, 0.5...1.5),
+        ]
+        for (field, value, range) in numericRules {
+            if !value.isFinite || !range.contains(value) {
+                errors.append("\(field) 必须在 \(range.lowerBound)...\(range.upperBound) 范围内")
+            }
+        }
+        return errors
+    }
+
+    func normalizedForStorage() -> PetSpec {
+        var copy = self
+        copy.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.main = HexColor.normalized(main)
+        copy.secondary = HexColor.normalized(secondary)
+        copy.accent = HexColor.normalized(accent)
+        copy.eye = HexColor.normalized(eye)
+        copy.eye2 = eye2.map(HexColor.normalized)
+        return copy
+    }
+}
+
+extension PetSpec.Shape {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        earStyle = try c.decodeIfPresent(PetSpec.EarStyle.self, forKey: .earStyle) ?? .pointed
+        earSize = try c.decodeIfPresent(Double.self, forKey: .earSize) ?? 1
+        bodyWidth = try c.decodeIfPresent(Double.self, forKey: .bodyWidth) ?? 1
+        tailWidth = try c.decodeIfPresent(Double.self, forKey: .tailWidth) ?? 1
+        headWidth = try c.decodeIfPresent(Double.self, forKey: .headWidth) ?? 1
+        fluffy = try c.decodeIfPresent(Bool.self, forKey: .fluffy) ?? false
+        earFlare = try c.decodeIfPresent(Double.self, forKey: .earFlare) ?? 0
+        eyeScale = try c.decodeIfPresent(Double.self, forKey: .eyeScale) ?? 1
+        curlyWhiskers = try c.decodeIfPresent(Bool.self, forKey: .curlyWhiskers) ?? false
+        wavyCoat = try c.decodeIfPresent(Bool.self, forKey: .wavyCoat) ?? false
+        headSize = try c.decodeIfPresent(Double.self, forKey: .headSize) ?? 1
+        limbWidth = try c.decodeIfPresent(Double.self, forKey: .limbWidth) ?? 1
+        headShape = try c.decodeIfPresent(PetSpec.HeadShape.self, forKey: .headShape) ?? .round
+    }
+}
+
+extension PetSpec {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        style = try c.decode(Style.self, forKey: .style)
+        main = try c.decode(String.self, forKey: .main)
+        secondary = try c.decode(String.self, forKey: .secondary)
+        accent = try c.decode(String.self, forKey: .accent)
+        eye = try c.decode(String.self, forKey: .eye)
+        eye2 = try c.decodeIfPresent(String.self, forKey: .eye2)
+        shape = try c.decodeIfPresent(Shape.self, forKey: .shape) ?? Shape()
+        tricolor = try c.decodeIfPresent(Bool.self, forKey: .tricolor)
+        whiteFace = try c.decodeIfPresent(Bool.self, forKey: .whiteFace)
+        whiteLegs = try c.decodeIfPresent(Bool.self, forKey: .whiteLegs)
+    }
 }
 
 // MARK: - Color Helpers
 
 enum HexColor {
+    private static func parseHexDigits(_ hex: String) -> String? {
+        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6 else { return nil }
+        let isHex = s.unicodeScalars.allSatisfy { c in
+            (c.value >= 48 && c.value <= 57) || (c.value >= 65 && c.value <= 70) || (c.value >= 97 && c.value <= 102)
+        }
+        return isHex ? s : nil
+    }
+
+    /// 是否是合法的 6 位十六进制颜色（允许带或不带一个前导 #）
+    static func isValid(_ hex: String) -> Bool {
+        parseHexDigits(hex) != nil
+    }
+
+    /// 规范化为 "#RRGGBB" 大写形式（非法值原样返回）
+    static func normalized(_ hex: String) -> String {
+        guard let digits = parseHexDigits(hex) else { return hex }
+        return "#" + digits.uppercased()
+    }
+
     /// "#RRGGBB" / "RRGGBB" → NSColor；格式不对返回品红，一眼能看出配置写错了
     static func color(_ hex: String) -> NSColor {
-        let digits = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
-        guard digits.count == 6, let value = Int(digits, radix: 16) else { return .magenta }
+        guard let digits = parseHexDigits(hex), let value = Int(digits, radix: 16) else { return .magenta }
         return NSColor(calibratedRed: CGFloat((value >> 16) & 255) / 255,
                        green: CGFloat((value >> 8) & 255) / 255,
                        blue: CGFloat(value & 255) / 255, alpha: 1)
@@ -128,9 +246,42 @@ enum HexColor {
 
 // MARK: - Library
 
-/// 可选的猫：内置的 4 只经典猫（不走 PetSpec，画面和以前逐像素一致）+ 内置新猫（PetSpec 预设）。
+enum PetLibraryError: LocalizedError {
+    case validationFailed([String])
+    case reservedBuiltInID(String)
+    case cannotDeleteBuiltIn(String)
+    case ioError(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .validationFailed(let errors):
+            return "猫咪配置不合法：" + errors.joined(separator: "；")
+        case .reservedBuiltInID(let id):
+            return "id '\(id)' 是内置猫咪保留 ID，请换一个自定义 id"
+        case .cannotDeleteBuiltIn(let id):
+            return "'\(id)' 是内置猫咪，不能删除"
+        case .ioError(let detail):
+            return "读写自定义猫咪文件失败：\(detail)"
+        }
+    }
+}
+
+/// 可选的猫：内置的 4 只经典猫（不走 PetSpec，画面和以前逐像素一致）+ 内置新猫 + 外部自定义 JSON 猫。
 final class PetLibrary {
     static let shared = PetLibrary()
+
+    static var dataDirectoryURL: URL {
+        if let dir = ProcessInfo.processInfo.environment["COOLCAT_DATA_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: dir, isDirectory: true)
+        }
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("CoolCat", isDirectory: true)
+    }
+
+    static var customDirectoryURL: URL {
+        dataDirectoryURL.appendingPathComponent("pets", isDirectory: true)
+    }
 
     static let builtIns: [PetSpec] = [
         PetSpec(id: "orange-tabby", name: "大橘", style: .tabby,
@@ -165,14 +316,114 @@ final class PetLibrary {
                 whiteFace: true, whiteLegs: true)
     ]
 
-    private init() {}
+    private(set) var customPets: [PetSpec] = []
+    private var customFileURLs: [String: URL] = [:]
+    /// 离屏单猫预览时的临时覆盖（不读写 CatSettings）
+    var previewOverride: PetSpec? {
+        didSet { activeCache = nil }
+    }
 
-    var all: [PetSpec] { Self.builtIns }
+    private init() {
+        reloadCustomPets()
+    }
+
+    var all: [PetSpec] { Self.builtIns + customPets }
+
+    func isBuiltIn(id: String) -> Bool {
+        Self.builtIns.contains { $0.id == id }
+    }
+
+    func customFileURL(id: String) -> URL {
+        customFileURLs[id] ?? Self.customDirectoryURL.appendingPathComponent("\(id).json")
+    }
 
     func pet(id: String) -> PetSpec? { all.first { $0.id == id } }
 
+    func reloadCustomPets() {
+        let dir = Self.customDirectoryURL
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            customPets = []
+            customFileURLs = [:]
+            activeCache = nil
+            return
+        }
+        let decoder = JSONDecoder()
+        var loaded: [PetSpec] = []
+        var fileMap: [String: URL] = [:]
+        var seenIDs = Set(Self.builtIns.map(\.id))
+        for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where url.pathExtension.lowercased() == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let spec = try? decoder.decode(PetSpec.self, from: data),
+                  spec.validate().isEmpty,
+                  !seenIDs.contains(spec.id) else { continue }
+            seenIDs.insert(spec.id)
+            loaded.append(spec)
+            fileMap[spec.id] = url
+        }
+        customPets = loaded
+        customFileURLs = fileMap
+        activeCache = nil
+    }
+
+    @discardableResult
+    func saveCustomPet(_ spec: PetSpec) throws -> URL {
+        if isBuiltIn(id: spec.id) {
+            throw PetLibraryError.reservedBuiltInID(spec.id)
+        }
+        let errors = spec.validate()
+        if !errors.isEmpty {
+            throw PetLibraryError.validationFailed(errors)
+        }
+        let normalized = spec.normalizedForStorage()
+        let dir = Self.customDirectoryURL
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            var data = try encoder.encode(normalized)
+            data.append(0x0A)
+            let url = customFileURL(id: normalized.id)
+            try data.write(to: url, options: .atomic)
+            reloadCustomPets()
+            return url
+        } catch let error as PetLibraryError {
+            throw error
+        } catch {
+            throw PetLibraryError.ioError(error.localizedDescription)
+        }
+    }
+
+    func deleteCustomPet(id: String) throws -> Bool {
+        if isBuiltIn(id: id) {
+            throw PetLibraryError.cannotDeleteBuiltIn(id)
+        }
+        guard PetSpec.isValidID(id) else {
+            throw PetLibraryError.validationFailed(["id 长度必须在 1...48 之间，只能包含小写字母、数字、'-'、'_'，且必须以小写字母或数字开头"])
+        }
+        reloadCustomPets()
+        let url = customFileURL(id: id).standardizedFileURL
+        guard url.deletingLastPathComponent() == Self.customDirectoryURL.standardizedFileURL else {
+            throw PetLibraryError.validationFailed(["非法路径"])
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return false
+        }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            throw PetLibraryError.ioError(error.localizedDescription)
+        }
+        reloadCustomPets()
+        if CatSettings.shared.customPetID == id {
+            select(nil)
+        }
+        return true
+    }
+
     /// 当前选中的 PetSpec 猫；选的是经典猫时为 nil
     var active: PetSpec? {
+        if let previewOverride { return previewOverride }
         guard let id = CatSettings.shared.customPetID else { return nil }
         if let cached = activeCache, cached.id == id { return cached }
         activeCache = pet(id: id)
