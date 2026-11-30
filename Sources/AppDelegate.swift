@@ -105,6 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.focus.startFocus(minutes: FocusTimer.choices[0])
             }
         }
+        // `--stuck-key-demo`（调试用）：3 秒后假装 Esc 的「松开」丢了，看小猫的爪子会不会自己抬起来
+        if CommandLine.arguments.contains("--stuck-key-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { InputEngine.shared.debugPressWithoutRelease(.escape) }
+        }
         if CommandLine.arguments.contains("--roam-now") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.roam.goOutNow() }
         }

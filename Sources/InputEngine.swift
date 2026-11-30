@@ -69,6 +69,21 @@ final class InputEngine {
     var onStatusChanged: ((InputEngineStatus) -> Void)?
 
     private var lastModifierFlags: CGEventFlags = []
+    /// 每个键是什么时候按下的（核对卡住的键用）
+    private var keyDownTimes: [PhysicalKey: CFTimeInterval] = [:]
+    private var lastStuckCheck: CFTimeInterval = 0
+    /// 按下多久之后才核对：短按不用查，也免得和系统状态的更新时差打架
+    private static let stuckCheckGrace: CFTimeInterval = 0.4
+    /// 多久核对一次
+    private static let stuckCheckInterval: CFTimeInterval = 0.25
+    /// 按键 → 系统键码（从键码 → 按键那张表反过来建）
+    private static let cgKeyCodes: [PhysicalKey: CGKeyCode] = {
+        var map: [PhysicalKey: CGKeyCode] = [:]
+        for code in UInt16(0)...UInt16(127) {
+            if let key = PhysicalKey.fromCGKeyCode(code), map[key] == nil { map[key] = CGKeyCode(code) }
+        }
+        return map
+    }()
 
     var status: InputEngineStatus {
         guard hasKeyboardGlobalPermission else { return .needsPermission }
@@ -200,6 +215,55 @@ final class InputEngine {
         if recentKeyTimes.count > 120 {
             recentKeyTimes.removeAll { now - $0 > 12.0 }
         }
+        releaseStuckKeys(now: now)
+    }
+
+    // MARK: - Stuck Keys
+
+    /// 键盘的「松开」偶尔会丢：锁屏 / 屏保时按键唤醒、焦点跳进密码框（安全输入）、事件监听被系统暂停的那一下，
+    /// 系统都不把松开发给我们，这个键就一直算按着，小猫的爪子一直压在上面。
+    /// 每 0.25 秒问一下系统：按着超过 0.4 秒的键现在是不是真的还按着，没按着就当它松开了
+    private func releaseStuckKeys(now: CFTimeInterval) {
+        guard !activeKeys.isEmpty, now - lastStuckCheck >= Self.stuckCheckInterval else { return }
+        lastStuckCheck = now
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        for key in activeKeys {
+            guard now - (keyDownTimes[key] ?? now) > Self.stuckCheckGrace, !isReallyDown(key, flags: flags) else {
+                continue
+            }
+            forceRelease(key)
+        }
+    }
+
+    /// 系统眼里这个键现在是不是按着：修饰键看修饰键状态（分不出左右，有一边按着就算），其余按键码查
+    private func isReallyDown(_ key: PhysicalKey, flags: CGEventFlags) -> Bool {
+        switch key {
+        case .leftShift, .rightShift, .leftControl, .rightControl, .leftOption, .rightOption,
+             .leftCommand, .rightCommand, .fn:
+            return isModifierKeyDown(key: key, flags: flags)
+        default:
+            // 查不到键码的键没法核对：当它还按着，不误松
+            guard let code = Self.cgKeyCodes[key] else { return true }
+            return CGEventSource.keyState(.combinedSessionState, key: code)
+        }
+    }
+
+    /// 两边的按下记录都清掉，照正常松开通知出去（小猫抬爪）
+    private func forceRelease(_ key: PhysicalKey) {
+        hidPressedKeys.remove(key)
+        tapPressedKeys.remove(key)
+        let wasActive = activeKeys.contains(key)
+        recomputeUnifiedKeys()
+        keyDownTimes[key] = nil
+        guard wasActive, !activeKeys.contains(key) else { return }
+        NSLog("CoolCat: 松开卡住的键 %@（系统里已经没按着了）", key.rawValue)
+        pressedOrder.removeAll { $0 == key }
+        onKeyUp?(key)
+    }
+
+    /// 调试用（`--stuck-key-demo`）：假装硬件只报了按下、松开丢了，看兜底能不能把它松开
+    func debugPressWithoutRelease(_ key: PhysicalKey) {
+        setKeyState(key, isDown: true, fromHID: true)
     }
 
     // MARK: - Layer 1: IOHIDManager (Raw Kernel HID — Best for Games + IME)
@@ -489,6 +553,7 @@ final class InputEngine {
 
         if !wasActive && isNowActive {
             let now = CACurrentMediaTime()
+            keyDownTimes[key] = now
             lastKeyActivityTime = now
             recentKeyTimes.append(now)
             incrementTodayStats()
@@ -496,6 +561,7 @@ final class InputEngine {
             pressedOrder.append(key)
             onKeyDown?(key)
         } else if wasActive && !isNowActive {
+            keyDownTimes[key] = nil
             pressedOrder.removeAll { $0 == key }
             onKeyUp?(key)
         }
