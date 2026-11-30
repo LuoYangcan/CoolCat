@@ -89,6 +89,11 @@ final class VisitNetwork {
         /// 对方小猫顶在头上的名字
         var name: String
         let endpoint: NWEndpoint
+        /// 对方的串门协议版本（第 1 版的登记里没写，当 1）
+        var version: Int = 1
+
+        /// 收得了信
+        var acceptsLetters: Bool { version >= VisitService.lettersSince }
     }
 
     /// 同事列表变了（主线程）
@@ -230,7 +235,9 @@ final class VisitNetwork {
             }
             // 名字是局域网里别人登记的：清理、截断，空了就叫「同事的猫」
             let name = CatProfile.cleanName(txt[VisitService.nameKey] ?? "")
-            found.append(Peer(id: id, name: name.isEmpty ? "同事的猫" : name, endpoint: result.endpoint))
+            let version = txt[VisitService.versionKey].flatMap { Int($0) } ?? 1
+            found.append(Peer(id: id, name: name.isEmpty ? "同事的猫" : name, endpoint: result.endpoint,
+                              version: version))
         }
         found.sort { $0.name < $1.name }
         guard found != peers else { return }
