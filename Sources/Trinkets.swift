@@ -6,6 +6,8 @@ import Foundation
 /// 小猫从你桌上叼走、再推下窗口的小东西
 enum Trinket: Int, CaseIterable {
     case pen, eraser, bottleCap, paperBall, hairTie
+    /// 送信时叼着的信封（不会被推下桌：叼走东西只挑前面 5 样）
+    case letter
 
     /// 比照猫头放大：一支笔比猫脑袋还宽一点
     static let artScale: CGFloat = 1.4
@@ -23,6 +25,7 @@ enum Trinket: Int, CaseIterable {
         case .bottleCap: return CGSize(width: 11, height: 7)
         case .paperBall: return CGSize(width: 12, height: 11)
         case .hairTie: return CGSize(width: 13, height: 5)
+        case .letter: return CGSize(width: 15, height: 10)
         }
     }
 

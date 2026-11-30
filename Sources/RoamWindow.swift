@@ -46,7 +46,11 @@ final class RoamWindow: NSPanel {
 
 extension RoamWindow {
     /// 串门来的客人猫：照它的名片画，头上顶着名字，摆到它现在的位置；它跳出屏幕了（回到「家」）就收起来
-    func show(_ roam: RoamDirector, as profile: CatProfile, petScale: CGFloat, time: CGFloat) {
+    /// - Parameters:
+    ///   - signLines: 送信的猫举着的牌子（举着牌时不顶名字牌：牌子第一行就写着是谁的信）
+    ///   - trinket: 嘴里叼着的东西（送信时的信封）
+    func show(_ roam: RoamDirector, as profile: CatProfile, petScale: CGFloat, time: CGFloat,
+              signLines: [String] = [], trinket: Trinket? = nil) {
         let window = self
         guard !roam.isHome else {
             if window.isVisible { window.orderOut(nil) }
@@ -55,13 +59,14 @@ extension RoamWindow {
         let anchor = roam.climbWallOnRight.map { CatRenderer.climbAnchor(wallOnRight: $0) } ?? CatRenderer.walkerFeet
         window.place(feet: roam.pos, scale: petScale, anchor: anchor)
         window.walkerView.visitor = profile
-        window.walkerView.nameTag = profile.displayName
+        window.walkerView.nameTag = signLines.isEmpty ? profile.displayName : nil
         window.walkerView.pose = CatRenderer.WalkerPose(
             pose: roam.pose, phase: roam.gaitPhase, facing: roam.facing, air: roam.airProgress, time: time,
             blink: time.truncatingRemainder(dividingBy: 3.7) < 0.13, peekEdge: roam.peekEdge,
             peekReveal: roam.peekReveal,
             sink: roam.sinkDepth, curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
-            shake: roam.shakeProgress, tap: roam.tapProgress, runBlend: roam.runBlend, moveBlend: roam.moveBlend,
+            signLines: signLines, shake: roam.shakeProgress, tap: roam.tapProgress, trinket: trinket,
+            runBlend: roam.runBlend, moveBlend: roam.moveBlend,
             crouchProgress: roam.crouchProgress, landProgress: roam.landProgress, skidding: roam.isSkidding,
             turnScale: roam.turnScale
         )
