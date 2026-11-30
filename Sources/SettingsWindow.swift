@@ -687,6 +687,17 @@ final class CoatThumbnails {
     /// 画布里头和上半身的范围
     private let crop = CGRect(x: 110, y: 58, width: 148, height: 156)
 
+    func invalidate(petID: String) {
+        cache.removeValue(forKey: .pet(petID))
+    }
+
+    func invalidateCustom() {
+        cache = cache.filter { key, _ in
+            if case .pet(let id) = key { return PetLibrary.shared.isBuiltIn(id: id) }
+            return true
+        }
+    }
+
     func image(for option: CoatOption) -> CGImage? {
         if let cached = cache[option] { return cached }
         let settings = CatSettings.shared

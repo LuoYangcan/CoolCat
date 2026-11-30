@@ -59,6 +59,9 @@ enum EyeColorTheme: String, CaseIterable {
 final class CatSettings {
     static let shared = CatSettings()
 
+    /// 离屏单猫预览等场景临时设为 false，避免改写本地 UserDefaults
+    var persistChanges = true
+
     var showKeyBadges: Bool {
         didSet { UserDefaults.standard.set(showKeyBadges, forKey: "CoolCat.ShowKeyBadges") }
     }
@@ -81,16 +84,16 @@ final class CatSettings {
         didSet { UserDefaults.standard.set(fullScreenOverlay, forKey: "CoolCat.FullScreenOverlay") }
     }
     var scale: CGFloat {
-        didSet { UserDefaults.standard.set(Double(scale), forKey: "CoolCat.Scale") }
+        didSet { if persistChanges { UserDefaults.standard.set(Double(scale), forKey: "CoolCat.Scale") } }
     }
     var coatTheme: CatCoatTheme {
-        didSet { UserDefaults.standard.set(coatTheme.rawValue, forKey: "CoolCat.CoatTheme") }
+        didSet { if persistChanges { UserDefaults.standard.set(coatTheme.rawValue, forKey: "CoolCat.CoatTheme") } }
     }
     var keyboardTheme: KeyboardTheme {
-        didSet { UserDefaults.standard.set(keyboardTheme.rawValue, forKey: "CoolCat.KeyboardTheme") }
+        didSet { if persistChanges { UserDefaults.standard.set(keyboardTheme.rawValue, forKey: "CoolCat.KeyboardTheme") } }
     }
     var eyeTheme: EyeColorTheme {
-        didSet { UserDefaults.standard.set(eyeTheme.rawValue, forKey: "CoolCat.EyeTheme") }
+        didSet { if persistChanges { UserDefaults.standard.set(eyeTheme.rawValue, forKey: "CoolCat.EyeTheme") } }
     }
     /// 听歌时戴耳机 + 跟节拍摇头
     var musicHeadphones: Bool {
@@ -138,11 +141,11 @@ final class CatSettings {
     }
     /// 正在用的自定义宠物（PetLibrary 里的 id）；nil = 内置猫
     var customPetID: String? {
-        didSet { UserDefaults.standard.set(customPetID, forKey: "CoolCat.CustomPetID") }
+        didSet { if persistChanges { UserDefaults.standard.set(customPetID, forKey: "CoolCat.CustomPetID") } }
     }
     /// 你给小猫取的名字（空 = 没取，用品种名）。串门时顶在头上，同事看得到
     var catName: String {
-        didSet { UserDefaults.standard.set(catName, forKey: "CoolCat.CatName") }
+        didSet { if persistChanges { UserDefaults.standard.set(catName, forKey: "CoolCat.CatName") } }
     }
     /// 串门：和局域网里同事的小猫互相串门（默认开；小猫自己决定去谁家，不用谁点同意；第一次会弹「本地网络」授权）
     var visits: Bool {
@@ -150,7 +153,7 @@ final class CatSettings {
     }
     /// 亲密度解锁的装扮
     var accessory: CatAccessory {
-        didSet { UserDefaults.standard.set(accessory.rawValue, forKey: "CoolCat.Accessory") }
+        didSet { if persistChanges { UserDefaults.standard.set(accessory.rawValue, forKey: "CoolCat.Accessory") } }
     }
     /// 节日装扮：12 月戴圣诞帽、送圣诞礼物，冬天下小雪
     var holidayDecor: Bool {

@@ -120,6 +120,7 @@ final class VisitCompanion {
     /// 超时检查用自己的定时器：小猫藏起来时每帧的循环停了，超时照样要算
     private var ticker: Timer?
     var hasVisitors: Bool { !visitors.isEmpty }
+    var visitorCount: Int { visitors.count }
 
     init() {
         network.onPeersChanged = { [weak self] _ in self?.onPeersChanged?() }

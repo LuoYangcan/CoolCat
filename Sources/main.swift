@@ -31,6 +31,11 @@ for agent in CodingAgent.allCases {
     }
 }
 
+// Agent 控制 CLI：`CoolCat ctl ...`（或 `--ctl`）
+if CommandLine.arguments.count >= 2 && (CommandLine.arguments[1] == "ctl" || CommandLine.arguments[1] == "--ctl") {
+    AgentControlCLI.run(arguments: Array(CommandLine.arguments.dropFirst(2)))
+}
+
 // Support headless multi-pose preview rendering for visual verification
 if let idx = CommandLine.arguments.firstIndex(of: "--render-preview"),
    idx + 1 < CommandLine.arguments.count {

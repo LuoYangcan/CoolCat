@@ -50,7 +50,8 @@ enum CatRenderer {
             refreshActivePet(coat: coat)
             return
         }
-        pet = look.petID.flatMap { PetLibrary.shared.pet(id: $0) }.flatMap { $0.style.baseCoat == coat ? $0 : nil }
+        let resolved = look.petSpec ?? look.petID.flatMap { PetLibrary.shared.pet(id: $0) }
+        pet = resolved.flatMap { $0.style.baseCoat == coat ? $0 : nil }
     }
     /// 身体宽度系数（自定义体型）
     private static var bodyScale: CGFloat { CGFloat(pet?.shape.bodyWidth ?? 1) }
