@@ -19,7 +19,6 @@ extension CatRenderer {
         case .bottleCap: drawBottleCap(in: ctx, rect: rect, outline: outline)
         case .paperBall: drawPaperBall(in: ctx, rect: rect, outline: outline)
         case .hairTie: drawHairTie(in: ctx, rect: rect, outline: outline)
-        case .letter: drawLetter(in: ctx, rect: rect, outline: outline)
         }
         ctx.restoreGState()
     }
@@ -106,36 +105,6 @@ extension CatRenderer {
         ctx.setStrokeColor(rgb(0xC9A9F0, 0.8).cgColor)
         ctx.setLineWidth(0.8)
         ctx.strokeEllipse(in: rect.insetBy(dx: 1.6, dy: 1.4))
-    }
-
-    private static func drawLetter(in ctx: CGContext, rect: CGRect, outline: CGColor) {
-        // 米白信封：两道折痕，正中一颗红心封口
-        let body = CGPath(roundedRect: rect, cornerWidth: 1.2, cornerHeight: 1.2, transform: nil)
-        ctx.setFillColor(rgb(0xFFF8EC).cgColor)
-        ctx.addPath(body); ctx.fillPath()
-        ctx.setStrokeColor(outline)
-        ctx.addPath(body); ctx.strokePath()
-        ctx.setStrokeColor(rgb(0xC9B79A).cgColor)
-        ctx.setLineWidth(0.7)
-        ctx.move(to: CGPoint(x: rect.minX + 0.6, y: rect.minY + 0.6))
-        ctx.addLine(to: CGPoint(x: rect.midX, y: rect.midY + 0.8))
-        ctx.addLine(to: CGPoint(x: rect.maxX - 0.6, y: rect.minY + 0.6))
-        ctx.strokePath()
-        let heart = CGMutablePath()
-        let center = CGPoint(x: rect.midX, y: rect.midY + 0.6)
-        heart.move(to: CGPoint(x: center.x, y: center.y + 1.8))
-        heart.addCurve(to: CGPoint(x: center.x - 1.9, y: center.y - 0.6),
-                       control1: CGPoint(x: center.x - 1.2, y: center.y + 1.1),
-                       control2: CGPoint(x: center.x - 2.2, y: center.y + 0.4))
-        heart.addArc(center: CGPoint(x: center.x - 0.95, y: center.y - 0.9), radius: 0.95, startAngle: .pi,
-                     endAngle: 0, clockwise: false)
-        heart.addArc(center: CGPoint(x: center.x + 0.95, y: center.y - 0.9), radius: 0.95, startAngle: .pi,
-                     endAngle: 0, clockwise: false)
-        heart.addCurve(to: CGPoint(x: center.x, y: center.y + 1.8),
-                       control1: CGPoint(x: center.x + 2.2, y: center.y + 0.4),
-                       control2: CGPoint(x: center.x + 1.2, y: center.y + 1.1))
-        ctx.setFillColor(rgb(0xE0525A).cgColor)
-        ctx.addPath(heart); ctx.fillPath()
     }
 
     /// 小东西的位图（覆盖层的 CALayer 用）：pointsPerUnit 是画布单位到屏幕点的缩放，pixelScale 是屏幕倍率

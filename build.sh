@@ -104,7 +104,6 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/VisitProtocol.swift"
     "$ROOT/Sources/VisitNetwork.swift"
     "$ROOT/Sources/VisitCompanion.swift"
-    "$ROOT/Sources/VisitCompanionFrame.swift"
     "$ROOT/Sources/CatProfileMine.swift"
     "$ROOT/Sources/ClaudeBridge.swift"
     "$ROOT/Sources/MeetingMonitor.swift"

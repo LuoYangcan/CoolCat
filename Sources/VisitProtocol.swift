@@ -68,25 +68,21 @@ struct CatProfile: Codable, Equatable {
 
 /// 串门时两边来回发的消息。客人（guest）是出门的那只猫的主人，主人家（host）是被串门的那台电脑：
 ///
-///     客人 → knock（我想来串门，这是我的名片、我说的是第几版协议；送信时还带着一封信）
+///     客人 → knock（我想来串门，这是我的名片、我说的是第几版协议）
 ///     主人家 → welcome（来吧）/ busy（不方便：开会、客人太多、猫藏起来了……reason 里写着）
 ///     客人的猫走出自家屏幕 → enter（我出门了）→ 主人家屏幕边跳进来一只猫
 ///     客人家有急事 → recall（快回来）→ 主人家的客人猫跑出屏幕
-///     送信：主人看到信了 → read（主人家发给客人：信看到了）
 ///     客人猫离开主人家屏幕 → bye（它走了）→ 客人家的猫从屏幕边走回来
 ///
 /// 兼容规则：只加不删。新加的关联值一律可选（旧版本发来的消息里没有它，解出来是 nil；旧版本收到多出来的字段直接忽略），
 /// 新加的消息类型旧版本解不开会丢掉，所以新流程要在对方的版本号够了时才用
 enum VisitMessage: Codable, Equatable {
-    /// letter：送信时带的那句话（第 2 版起）；第 1 版的主人家收到会当普通串门，所以只给第 2 版以上的同事送信
-    case knock(profile: CatProfile, version: Int? = nil, letter: String? = nil)
+    case knock(profile: CatProfile, version: Int? = nil)
     case welcome
     /// reason：VisitBusyReason 的原始值；不认识的原因当作「不方便」
     case busy(reason: String? = nil)
     case enter
     case recall
-    /// 主人看到信了（第 2 版起，只发给送信的客人）
-    case read
     case bye
 
     /// 一条消息一行 JSON（以换行分隔，TCP 上按行拆）
@@ -141,11 +137,8 @@ enum VisitBusyReason: String {
 // MARK: - Bonjour
 
 enum VisitService {
-    /// 串门协议的版本（敲门时带上，Bonjour 登记里也写着）：
-    /// 1 = 串门；2 = 送信（knock 带 letter、主人家回 read）
-    static let protocolVersion = 2
-    /// 收得了信的最低版本
-    static let lettersSince = 2
+    /// 串门协议的版本：消息格式有不兼容的变化时才加一（敲门时带上，Bonjour 登记里也写着）
+    static let protocolVersion = 1
     static let versionKey = "v"
     /// 局域网里互相发现用的 Bonjour 服务类型（Info.plist 的 NSBonjourServices 里也要写）
     static let type = "_coolcat._tcp"
@@ -229,10 +222,6 @@ struct PlaydateClock {
 struct VisitHostCat {
     var cat: (pos: CGPoint, surfaceID: Int)?
     var playmate: RoamPlaymate?
-    /// 送信的猫去哪儿举牌：你最前面那扇窗口顶上（或它正下方的屏幕底边）
-    var letterSpot: RoamSignTarget?
-    /// 你多久没打字了：举着信的时候你一打字就算看到了
-    var keyIdle: Double = 1000
 }
 
 enum VisitGreeting {
@@ -254,71 +243,5 @@ enum VisitGreeting {
         let spot = hostCat.pos.x + side * (90 * unit + extra)
         return RoamSignTarget(surfaceID: surface.id,
                               x: min(max(spot, surface.minX + 30 * unit), surface.maxX - 30 * unit))
-    }
-}
-
-// MARK: - Letters
-
-/// 小猫送的信：一句话，举在牌子上给同事看
-enum VisitLetter {
-    /// 最多几个字：牌子上两行，每行 12 个字
-    static let maxLength = 24
-    static let lineLength = 12
-
-    /// 去掉换行、制表符这些控制字符和首尾空白，太长的截断（自己写的、局域网里别人发来的都这么清理）
-    static func clean(_ raw: String) -> String {
-        let oneLine = String(raw.unicodeScalars.map { scalar in
-            CharacterSet.controlCharacters.contains(scalar) ? " " : Character(scalar)
-        })
-        return String(oneLine.trimmingCharacters(in: .whitespaces).prefix(maxLength))
-    }
-
-    /// 举牌：第一行谁的信，后面两行是信（按字数折行）
-    static func signLines(from sender: String, text: String) -> [String] {
-        let body = clean(text)
-        // 名字最长 12 个字，加上「✉️ 「」的信」第一行会比牌子宽：超过 8 个字截成 7 个字 + …
-        let who = sender.count > 8 ? sender.prefix(7) + "…" : Substring(sender)
-        var lines = ["✉️ 「\(who)」的信"]
-        var rest = Substring(body)
-        while !rest.isEmpty && lines.count < 3 {
-            lines.append(String(rest.prefix(lineLength)))
-            rest = rest.dropFirst(lineLength)
-        }
-        return lines
-    }
-}
-
-// MARK: - Mailbox
-
-/// 收到的信：送信的猫举着牌你看到了，或者你不在、没看到（放进信箱，等你回来提醒你）。
-/// 只在内存里，CoolCat 退出就清空
-struct VisitMailbox {
-    struct Letter: Equatable {
-        let from: String
-        let text: String
-        let date: Date
-        var read: Bool
-    }
-
-    /// 最近的在前面
-    private(set) var letters: [Letter] = []
-    static let capacity = 10
-
-    var unread: [Letter] { letters.filter { !$0.read } }
-
-    mutating func receive(from sender: String, text: String, at date: Date, read: Bool) {
-        letters.insert(Letter(from: sender, text: VisitLetter.clean(text), date: date, read: read), at: 0)
-        if letters.count > Self.capacity { letters.removeLast(letters.count - Self.capacity) }
-    }
-
-    /// 你回来了：没看到的信冒个气泡（只提醒一次），之后都算看过
-    mutating func takeUnreadNotice() -> String? {
-        let pending = unread
-        guard let latest = pending.first else { return nil }
-        for index in letters.indices { letters[index].read = true }
-        if pending.count == 1 {
-            return "✉️ 你不在的时候「\(latest.from)」送来一封信：\(latest.text)"
-        }
-        return "✉️ 你不在的时候收到 \(pending.count) 封信，在菜单「🏠 串门 → 收到的信」里看"
     }
 }

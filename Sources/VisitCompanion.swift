@@ -20,43 +20,35 @@ final class VisitCompanion {
     var busyReason: (() -> VisitBusyReason?)?
 
     /// 出门：敲门中、往屏幕边走、在同事那边
-    /// （以下几项只给 VisitCompanion 和 VisitCompanionFrame 两个文件用）
-    enum TripState {
+    private enum TripState {
         case knocking
         case going
         case away
     }
 
-    struct Trip {
+    private struct Trip {
         var state: TripState
         let link: VisitLink
         let hostName: String
         var since: CFTimeInterval
-        /// 送信：带着的那句话
-        var letter: String?
-        /// 对方看到信了
-        var letterRead = false
     }
 
-    var trip: Trip?
+    private var trip: Trip?
     /// 自家猫往哪条屏幕边走出去（给漫游世界的 visitExit）；nil = 不串门 / 回来了
     private(set) var exitEdge: RoamEdge?
     var isOut: Bool { trip != nil }
-    /// 自家猫正叼着信往外走（画信封）
-    var isCarryingLetter: Bool { trip?.letter != nil && trip?.state != .away }
 
     /// 来客：已经回了来吧、还没进门（等对方的猫走出它那边的屏幕）
-    struct PendingGuest {
+    private struct PendingGuest {
         let link: VisitLink
         let profile: CatProfile
         let since: CFTimeInterval
-        let letter: String?
     }
 
-    var pendingGuests: [ObjectIdentifier: PendingGuest] = [:]
+    private var pendingGuests: [ObjectIdentifier: PendingGuest] = [:]
 
     /// 正在家里的一只客人猫（每只一个窗口）
-    struct Visitor {
+    private struct Visitor {
         /// 演示（不走网络）时是 nil
         let link: VisitLink?
         let profile: CatProfile
@@ -68,26 +60,15 @@ final class VisitCompanion {
         var leaving = false
         /// 水平速度（屏幕点/秒）：自家猫看它跑得快就去追
         var speed: CGFloat = 0
-        /// 送信来的：那句话；送完（看到了 / 没人看收进信箱）delivered
-        var letter: String?
-        var heldSince: CFTimeInterval?
-        var delivered = false
-
-        /// 正在送信（还没送完）：不打招呼、不陪玩，直接去举牌
-        var isCourier: Bool { letter != nil && !delivered }
     }
 
-    var visitors: [Visitor] = []
-    /// 收到的信
-    var mailbox = VisitMailbox()
-    /// 屏幕上有送信的猫（要算它去哪儿举牌）
-    var hasCourier: Bool { visitors.contains { $0.isCourier && !$0.leaving } }
+    private var visitors: [Visitor] = []
     /// 客人来了，自家猫什么时候去陪它玩、什么时候回座位
-    var playdate = PlaydateClock()
+    private var playdate = PlaydateClock()
     /// 连进来的连接：自己存着，断了才放手（只靠回调里的弱引用，函数一返回连接就被释放，消息全收不到）
-    var incoming: [ObjectIdentifier: VisitLink] = [:]
+    private var incoming: [ObjectIdentifier: VisitLink] = [:]
     /// 连进来还没敲门的连接是什么时候连上的：太久不敲门就关掉
-    var awaitingKnock: [ObjectIdentifier: CFTimeInterval] = [:]
+    private var awaitingKnock: [ObjectIdentifier: CFTimeInterval] = [:]
     /// 超时检查用自己的定时器：小猫藏起来时每帧的循环停了，超时照样要算
     private var ticker: Timer?
     var hasVisitors: Bool { !visitors.isEmpty }
@@ -105,10 +86,6 @@ final class VisitCompanion {
     static let enterTimeout: CFTimeInterval = 60
     /// 屏幕上最多同时几只客人猫（不是限制串门，是免得十几只挤在一块屏幕上）
     static let maxGuests = 4
-    /// 举起信几秒之后你一打字才算看到了（你多半正打到一半）
-    static let letterGrace: CFTimeInterval = 3
-    /// 信最多举多久：没人看就收进信箱
-    static let letterMaxHold: CFTimeInterval = 90
     /// 连进来多久还不敲门就关掉（扫描工具、断了没说一声的连接）
     static let knockWait: CFTimeInterval = 10
     /// 最多同时开着几条连进来的连接
@@ -144,18 +121,14 @@ final class VisitCompanion {
 
     // MARK: Going Out
 
-    /// 去这位同事家串门（菜单里点的，或者溜达时自己想去）；带着 letter 就是去送信（对方得是第 2 版以上）
-    /// - Returns: 出发了没有（已经在外面串门、对方收不了信、信是空的就不去）
-    @discardableResult
-    func visit(_ peer: VisitNetwork.Peer, letter: String? = nil) -> Bool {
-        let text = letter.map(VisitLetter.clean)
-        guard trip == nil, text == nil || peer.acceptsLetters, text?.isEmpty != true else { return false }
+    /// 去这位同事家串门（菜单里点的，或者溜达时自己想去）
+    func visit(_ peer: VisitNetwork.Peer) {
+        guard trip == nil else { return }
         let link = network.connect(to: peer)
-        trip = Trip(state: .knocking, link: link, hostName: peer.name, since: CACurrentMediaTime(), letter: text)
+        trip = Trip(state: .knocking, link: link, hostName: peer.name, since: CACurrentMediaTime())
         link.onMessage = { [weak self] message in self?.handleAsGuest(message) }
         link.onClose = { [weak self] in self?.tripEnded(notice: nil) }
-        link.send(.knock(profile: .mine, version: VisitService.protocolVersion, letter: text))
-        return true
+        link.send(.knock(profile: .mine, version: VisitService.protocolVersion))
     }
 
     /// 自己挑一位同事去串门（溜达时自己想去）
@@ -194,30 +167,18 @@ final class VisitCompanion {
             current.since = CACurrentMediaTime()
             trip = current
             exitEdge = Bool.random() ? .left : .right
-            onNotice?(current.letter == nil ? "🏠 去「\(current.hostName)」家串门啦" : "✉️ 叼着信去「\(current.hostName)」家啦")
+            onNotice?("🏠 去「\(current.hostName)」家串门啦")
         case .busy(let reason):
             tripEnded(notice: VisitBusyReason.notice(reason, host: current.hostName))
-        case .read:
-            current.letterRead = true
-            trip = current
-            onNotice?("✉️ 「\(current.hostName)」看到你的信啦")
         case .bye:
-            let notice: String
-            if current.letter == nil {
-                notice = "🏠 从「\(current.hostName)」家串门回来啦"
-            } else if current.letterRead {
-                notice = "🏠 送完信回来啦"
-            } else {
-                notice = "✉️ 「\(current.hostName)」好像不在电脑前，信放进他的信箱了"
-            }
-            tripEnded(notice: notice)
+            tripEnded(notice: "🏠 从「\(current.hostName)」家串门回来啦")
         default:
             break
         }
     }
 
     /// 这趟串门结束了（对方说走了、断了、超时了）：自家猫从屏幕边走回来
-    func tripEnded(notice: String?) {
+    private func tripEnded(notice: String?) {
         guard let current = trip else { return }
         trip = nil
         exitEdge = nil
@@ -254,7 +215,7 @@ final class VisitCompanion {
     private func handleAsHost(_ message: VisitMessage, from link: VisitLink) {
         let key = ObjectIdentifier(link)
         switch message {
-        case .knock(let profile, _, let letter):
+        case .knock(let profile, _):
             awaitingKnock[key] = nil
             // 不用谁点同意：只有关了串门、小猫藏起来了、在开会（可能在共享屏幕）、屏幕上已经挤满客人时才婉拒
             let crowded = visitors.count + pendingGuests.count >= Self.maxGuests
@@ -264,12 +225,11 @@ final class VisitCompanion {
                 link.send(.busy(reason: reason.rawValue), thenClose: true)
                 return
             }
-            let text = letter.map(VisitLetter.clean).flatMap { $0.isEmpty ? nil : $0 }
-            pendingGuests[key] = PendingGuest(link: link, profile: profile, since: CACurrentMediaTime(), letter: text)
+            pendingGuests[key] = PendingGuest(link: link, profile: profile, since: CACurrentMediaTime())
             link.send(.welcome)
         case .enter:
             guard let pending = pendingGuests.removeValue(forKey: key) else { return }
-            admit(pending.profile, link: link, letter: pending.letter)
+            admit(pending.profile, link: link)
         case .recall:
             pendingGuests[key] = nil
             markLeaving(link)
@@ -279,12 +239,11 @@ final class VisitCompanion {
     }
 
     /// 客人猫进门：从左边或右边屏幕外跳进来
-    private func admit(_ profile: CatProfile, link: VisitLink?, letter: String? = nil) {
+    private func admit(_ profile: CatProfile, link: VisitLink?) {
         var roam = RoamDirector()
         roam.goOutNow()
         visitors.append(Visitor(link: link, profile: profile, edge: Bool.random() ? .left : .right,
-                                arrived: CACurrentMediaTime(), window: RoamWindow(), roam: roam, letter: letter))
-        if letter != nil { onNotice?("✉️ 「\(profile.displayName)」的猫叼着信来啦") }
+                                arrived: CACurrentMediaTime(), window: RoamWindow(), roam: roam))
     }
 
     /// 这位客人家里有事、或者断了：请它回去
@@ -300,10 +259,6 @@ final class VisitCompanion {
         pendingGuests.values.forEach { $0.link.close() }
         pendingGuests.removeAll()
         for gone in visitors {
-            // 还举着信没送完：收进信箱（对方那边会说「信放进他的信箱了」），别把信丢了
-            if gone.isCourier, let letter = gone.letter {
-                mailbox.receive(from: gone.profile.displayName, text: letter, at: Date(), read: false)
-            }
             gone.link?.onClose = nil
             gone.link?.send(.bye, thenClose: true)
             gone.window.orderOut(nil)
@@ -318,19 +273,124 @@ final class VisitCompanion {
         for index in visitors.indices { visitors[index].leaving = true }
     }
 
-    /// 演示（`--letter-demo`）：不走网络，假装「阿橘」叼着信来了
-    func demoLetter() {
-        demoVisitor(letter: "中午一起吃饭吗？楼下新开了家面馆")
-    }
-
     /// 演示（`--visit-demo`、设置里的「客人预览」）：不走网络，假装来了一只叫「阿橘」的大橘
-    func demoVisitor(letter: String? = nil) {
+    func demoVisitor() {
         guard visitors.count < Self.maxGuests else { return }
         let pet = PetLibrary.shared.pet(id: "orange-tabby")
         let profile = CatProfile(name: "阿橘", breed: pet?.name ?? "大橘",
                                  coat: (pet?.style.baseCoat ?? .orangeWhite).rawValue,
                                  eye: EyeColorTheme.warmAmber.rawValue, petID: pet?.id,
                                  accessory: CatAccessory.scarf.rawValue)
-        admit(profile, link: nil, letter: letter)
+        admit(profile, link: nil)
+    }
+}
+
+// MARK: - Per Frame
+
+extension VisitCompanion {
+    /// 每帧：超时检查
+    func tick(now: CFTimeInterval) {
+        if let current = trip {
+            let waited = now - current.since
+            switch current.state {
+            case .knocking where waited > Self.knockTimeout:
+                tripEnded(notice: "「\(current.hostName)」没开门，下次再去")
+            case .going where waited > Self.goingTimeout:
+                recall()
+            case .away where waited > Self.awayTimeout:
+                recall()
+            default:
+                break
+            }
+        }
+        for (key, pending) in pendingGuests where now - pending.since > Self.enterTimeout {
+            pending.link.close()
+            pendingGuests[key] = nil
+        }
+        // 连进来一直不敲门：关掉
+        for (key, since) in awaitingKnock where now - since > Self.knockWait {
+            awaitingKnock[key] = nil
+            incoming[key]?.close()
+        }
+    }
+
+    /// 每帧推着客人猫走、摆好它们的窗口。走出屏幕了就告诉对方「它走了」
+    /// - Parameters:
+    ///   - host: 自家座位那块屏幕的漫游世界（地面、窗口顶、窗框、光标……客人猫和自家猫踩同一套）
+    ///   - home: 自家猫在哪（客人进门先跑去它旁边打招呼）、是不是正在陪客人玩（客人们也把它当玩伴）
+    ///   - onGreet: 打招呼的那一刻（让自家猫冒个气泡）
+    func stepVisitors(dt: CGFloat, host: RoamWorld, home: VisitHostCat, time: CGFloat,
+                      onGreet: (CatProfile) -> Void) {
+        var left: [Visitor] = []
+        for index in visitors.indices {
+            let events = stepVisitor(index, dt: dt, host: host, home: home, time: time)
+            if events.contains(.greeted) { onGreet(visitors[index].profile) }
+            if events.contains(.arrivedHome) { left.append(visitors[index]) }
+        }
+        for gone in left {
+            // 跳出屏幕了：告诉对方，它那边的猫可以回家了
+            gone.link?.onClose = nil
+            gone.link?.send(.bye, thenClose: true)
+            gone.window.orderOut(nil)
+        }
+        visitors.removeAll { visitor in left.contains { $0.window === visitor.window } }
+    }
+
+    /// 现在要不要让自家猫去陪客人玩（每帧问一次）
+    /// - Parameters:
+    ///   - canPlay: 现在方便玩（没开会、agent 没在等你、没开番茄钟、没在踢文件、自家猫没出门）
+    ///   - userBusy: 你正在打字：玩够最少的时间就回座位
+    func updatePlaydate(now: CFTimeInterval, canPlay: Bool, userBusy: Bool) -> Bool {
+        let hasGuest = visitors.contains { !$0.leaving && !$0.roam.isHome }
+        return playdate.update(now: now, hasGuest: hasGuest, canPlay: canPlay, userBusy: userBusy)
+    }
+
+    /// 自家猫的玩伴：离它最近的那只客人猫（正要走的不算）
+    func playmateForHost(near cat: CGPoint) -> RoamPlaymate? {
+        let guests = visitors.filter { !$0.leaving && !$0.roam.isHome }
+        guard let nearest = guests.min(by: { abs($0.roam.pos.x - cat.x) < abs($1.roam.pos.x - cat.x) }) else {
+            return nil
+        }
+        let airborne = nearest.roam.pose == .air
+        return RoamPlaymate(pos: nearest.roam.pos, surfaceID: airborne ? nil : nearest.roam.surfaceID,
+                            speed: nearest.speed, homeAfter: true)
+    }
+
+    /// 推一只客人猫走一帧，交出这一帧的事件（打了招呼、跳出屏幕了）
+    private func stepVisitor(_ index: Int, dt: CGFloat, host: RoamWorld, home: VisitHostCat,
+                             time: CGFloat) -> [RoamEvent] {
+        var current = visitors[index]
+        let before = current.roam.pos
+        let unit = host.scale
+        let floor = host.floor
+        let seatX = current.edge == .left ? floor.minX - 220 * unit : floor.maxX + 220 * unit
+        if current.greetSpot == nil {
+            // 好几只一起来：一只挨一只排开，不叠在一起
+            let queue = visitors.prefix(index).filter { $0.edge == current.edge }.count
+            current.greetSpot = VisitGreeting.spot(host: host, hostCat: home.cat, from: current.edge, queue: queue)
+        }
+        if CACurrentMediaTime() - current.arrived > Self.maxStay { current.leaving = true }
+        var world = host
+        world.seat = CGPoint(x: seatX, y: floor.y)
+        world.homeRect = CGRect(x: seatX, y: floor.y, width: 1, height: 1)
+        world.keyIdle = 1000
+        world.userActive = false
+        world.mustStayHome = current.leaving
+        world.wanderAllowed = true
+        world.needsAttention = false
+        world.signTarget = nil
+        world.focusSpot = nil
+        world.kickTarget = nil
+        world.visitExit = nil
+        world.knockAllowed = false
+        world.snowySurfaces = []
+        world.greetSpot = current.greetSpot
+        // 自家猫在陪客人玩：客人也把它当玩伴（正要走的客人不玩了）
+        world.playmate = current.leaving ? nil : home.playmate
+        let events = current.roam.update(dt: dt, world: world)
+        current.speed = dt > 0 ? (current.roam.pos.x - before.x) / dt : 0
+        visitors[index] = current
+        current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale, time: time)
+        return events
     }
 }

@@ -34,9 +34,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingVisitApply: DispatchWorkItem?
     /// 上一帧自家漫游小猫在哪（算它跑多快，客人猫看它跑得快就去追）
     private var lastRoamPos: CGPoint = .zero
-    /// 送信的猫去哪儿举牌：你最前面那扇窗口（每 0.5 秒看一次）
-    private var letterSpot: RoamSignTarget?
-    private var lastLetterScan: CFTimeInterval = 0
     /// 小猫跑去别的屏幕踢文件时在哪块屏幕上（回到座位就清掉）；上一帧在哪块屏幕上活动
     private var awayScreen: NSScreen?
     private var lastRoamScreen: NSScreen?
@@ -814,8 +811,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hostMate = playing && catHere && !roam.isAwayVisiting
             ? RoamPlaymate(pos: roam.pos, surfaceID: roam.pose == .air ? nil : roam.surfaceID, speed: catSpeed,
                            homeAfter: false) : nil
-        let homeCat = VisitHostCat(cat: catHere ? roam.surfaceID.map { (roam.pos, $0) } : nil, playmate: hostMate,
-                                   letterSpot: courierSpot(on: homeScreen, now: now), keyIdle: keyIdle)
+        let homeCat = VisitHostCat(cat: catHere ? roam.surfaceID.map { (roam.pos, $0) } : nil, playmate: hostMate)
         visits.stepVisitors(dt: dt, host: visitorHostWorld ?? world, home: homeCat, time: physics.time) { profile in
             physics.showNotice("👋 「\(profile.displayName)」来串门啦")
         }
@@ -841,9 +837,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
             santaHat: physics.activeHoliday.christmas, signLines: signLines,
             shake: roam.shakeProgress, pawSnow: snowpack.pawSnow, tap: roam.tapProgress,
-            // 叼着推下桌的小东西；去送信的路上叼着信封
-            trinket: roam.carriedTrinket.flatMap(Trinket.init(rawValue:))
-                ?? (visits.isCarryingLetter && roam.visiting ? .letter : nil),
+            trinket: roam.carriedTrinket.flatMap(Trinket.init(rawValue:)),
             runBlend: roam.runBlend, moveBlend: roam.moveBlend,
             crouchProgress: roam.crouchProgress, landProgress: roam.landProgress,
             skidding: roam.isSkidding, turnScale: roam.turnScale,
@@ -922,19 +916,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--visit-demo") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoVisitor() }
         }
-        // `--letter-demo`（调试用）：启动 2 秒后假装「阿橘」叼着信来了（不走网络）
-        if CommandLine.arguments.contains("--letter-demo") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.visits.demoLetter() }
-        }
-        // `--send-letter <内容>`（调试用）：一找到收得了信的同事就给他送信
-        if let flag = CommandLine.arguments.firstIndex(of: "--send-letter"), flag + 1 < CommandLine.arguments.count {
-            let text = CommandLine.arguments[flag + 1]
-            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
-                guard let self, let peer = self.visits.peers.first(where: { $0.acceptsLetters }) else { return }
-                timer.invalidate()
-                self.visits.visit(peer, letter: text)
-            }
-        }
         // `--visit-peer`（调试用）：一找到同事就去串门
         if CommandLine.arguments.contains("--visit-peer") {
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
@@ -943,61 +924,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.visits.visit(peer)
             }
         }
-    }
-
-    /// 举着三行信牌子的猫从脚底到牌子顶有多高（侧身小猫画布单位）：牌子最高画到画布顶上一点
-    private static let letterSignHeight: CGFloat = 182
-
-    /// 送信的猫去哪儿举牌：你最前面那扇窗口顶上；上不去就在它正下方，一扇窗口都没有就在屏幕底边中间。
-    /// 没有送信的猫时不扫窗口
-    private func courierSpot(on screen: NSScreen, now: CFTimeInterval) -> RoamSignTarget? {
-        guard visits.hasCourier else {
-            letterSpot = nil
-            return nil
-        }
-        guard letterSpot == nil || now - lastLetterScan > 0.5 else { return letterSpot }
-        lastLetterScan = now
-        let visible = screen.visibleFrame
-        let unit = CatSettings.shared.scale * CatRenderer.walkerArtScale
-        if let front = RoamSurfaceScanner.frontmostWindow(on: screen) {
-            // 三行的信牌子比猫高一大截：窗口顶上方放不下（贴着菜单栏）就在它正下方的屏幕底边举，别顶出屏幕
-            let roomy = (visitorHostWorld?.windowTops ?? roamSurfaces).filter {
-                $0.y + Self.letterSignHeight * unit <= visible.maxY
-            }
-            letterSpot = RoamSignTarget.over(windowID: front.id, rect: front.rect, surfaces: roomy,
-                                             floorX: visible.minX...visible.maxX, scale: unit)
-        } else {
-            letterSpot = RoamSignTarget(surfaceID: 0, x: visible.midX)
-        }
-        return letterSpot
-    }
-
-    /// 写信：一句话（最多 24 个字），小猫叼着送到这位同事那儿
-    private func composeLetter(to peer: VisitNetwork.Peer) {
-        let alert = NSAlert()
-        alert.messageText = "给「\(peer.name)」送信"
-        alert.informativeText = "写一句话（最多 \(VisitLetter.maxLength) 个字），小猫叼着送过去，在他正在看的窗口上举牌给他看"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        field.placeholderString = "中午一起吃饭吗？"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "送出去")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let text = VisitLetter.clean(field.stringValue)
-        guard !text.isEmpty else { return }
-        // 写信的时候小猫可能自己出门串门去了：告诉你没送出去，别让信悄悄没了
-        if !visits.visit(peer, letter: text) {
-            overlayWindow.catView.physics.showNotice("✉️ 小猫正在外面串门，回来再送吧")
-        }
-    }
-
-    @objc private func letterFromMenu(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String, let peer = visits.peers.first(where: { $0.id == id }) else {
-            return
-        }
-        composeLetter(to: peer)
     }
 
     /// 串门开关、名字变了：开 / 关局域网发现，换个名字重新登记
@@ -1025,19 +951,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             for peer in visits.peers {
                 add("去「\(peer.name)」家串门", #selector(visitFromMenu(_:)), peer: peer.id)
-                // 对方还是第 1 版：收不了信（发过去会当普通串门，信就丢了）
-                add(peer.acceptsLetters ? "　✉️ 给「\(peer.name)」送信…" : "　✉️ 「\(peer.name)」的版本太旧，收不了信",
-                    peer.acceptsLetters ? #selector(letterFromMenu(_:)) : nil, peer: peer.id)
-            }
-        }
-        let letters = visits.mailbox.letters
-        if !letters.isEmpty {
-            submenu.addItem(.separator())
-            add("✉️ 收到的信", nil)
-            let time = DateFormatter()
-            time.dateFormat = "HH:mm"
-            for letter in letters {
-                add("　\(time.string(from: letter.date))「\(letter.from)」：\(letter.text)", nil)
             }
         }
         submenu.addItem(.separator())

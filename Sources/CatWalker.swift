@@ -1938,19 +1938,16 @@ extension CatRenderer {
     /// 牌子：米色小木牌 + 两行字，轻轻晃着引人注意。宽度按字算，不出画布
     private static func drawSignBoard(in ctx: CGContext, pose: WalkerPose) {
         guard !pose.signLines.isEmpty else { return }
-        // 第一行粗体，后面的小字（送信时信的内容占两行）
-        let fonts: [NSFont] = [.systemFont(ofSize: 10.5, weight: .bold), .systemFont(ofSize: 9, weight: .medium),
-                               .systemFont(ofSize: 9, weight: .medium)]
-        let colors: [NSColor] = [rgb(0x3A2A1A), rgb(0x7A6A5A), rgb(0x7A6A5A)]
-        let lines = pose.signLines.prefix(3).enumerated().map { i, text in
+        let fonts: [NSFont] = [.systemFont(ofSize: 10.5, weight: .bold), .systemFont(ofSize: 9, weight: .medium)]
+        let colors: [NSColor] = [rgb(0x3A2A1A), rgb(0x7A6A5A)]
+        let lines = pose.signLines.prefix(2).enumerated().map { i, text in
             NSAttributedString(string: text, attributes: [.font: fonts[i], .foregroundColor: colors[i]])
         }
         let width = min(walkerCanvas.width - 8, (lines.map { $0.size().width }.max() ?? 0) + 16)
         let height = lines.reduce(8) { $0 + $1.size().height }
         let stickX = pose.facing < 0 ? walkerCanvas.width - signStickX : signStickX
         let centerX = min(max(stickX, width / 2 + 4), walkerCanvas.width - width / 2 - 4)
-        // 三行时往上放不下：往下挪，别顶出画布
-        let board = CGRect(x: centerX - width / 2, y: max(2, signBoardBottom - height), width: width, height: height)
+        let board = CGRect(x: centerX - width / 2, y: signBoardBottom - height, width: width, height: height)
         ctx.saveGState()
         // 以木棍顶端为轴轻轻晃
         let pivot = CGPoint(x: stickX, y: signBoardBottom)
