@@ -517,6 +517,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             overlayWindow.orderOut(nil)
             roamWindow?.orderOut(nil)
+            // 藏起来后每帧的循环停了：串门的猫叫回来，客人送走（不然它们卡在半路）
+            visits.sendEveryoneHome()
         }
     }
 
@@ -702,7 +704,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if roamClockStart == 0 { roamClockStart = now }
         // `--roam-ignore-keys`（调试用）：漫游逻辑当作一直没人打字，方便在打字时实机观察整段行为
         let keyIdle = ignoreKeysForRoaming ? 1000 : now - max(engine.lastKeyActivityTime, roamClockStart)
-        visits.tick(now: now)
         // 在同事家串门时家里有事：开会、agent 等你、要踢文件、开了番茄钟、关了串门 —— 叫它回来
         if visits.isOut && (physics.isInMeeting || physics.agentNeedsYou || fileKick.isBusy
                             || focus.timer.phase == .focusing || !settings.visits) {
@@ -903,8 +904,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setupVisits() {
         visits.onNotice = { [weak self] text in self?.overlayWindow.catView.physics.showNotice(text) }
-        // 开会时（可能在共享屏幕）不接待客人
-        visits.isInconvenient = { [weak self] in self?.overlayWindow.catView.physics.isInMeeting ?? false }
+        // 开会时（可能在共享屏幕）、小猫藏起来时不接待客人
+        visits.busyReason = { [weak self] in
+            guard let self else { return nil }
+            // 小猫藏起来了：每帧的循环停了，客人猫画不出来
+            if !self.isPetVisible { return .hidden }
+            return self.overlayWindow.catView.physics.isInMeeting ? .meeting : nil
+        }
         applyVisitSettings()
         // `--visit-demo`（调试用）：启动 2 秒后假装来了一只同事的猫（不走网络）
         if CommandLine.arguments.contains("--visit-demo") {

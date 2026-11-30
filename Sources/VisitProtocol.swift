@@ -30,6 +30,31 @@ struct CatProfile: Codable, Equatable {
         return kind.isEmpty ? "同事的猫" : kind
     }
 
+    init(name: String, breed: String, coat: String, eye: String, petID: String?, accessory: String) {
+        self.name = name
+        self.breed = breed
+        self.coat = coat
+        self.eye = eye
+        self.petID = petID
+        self.accessory = accessory
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, breed, coat, eye, petID, accessory
+    }
+
+    /// 名片是别的版本的 CoolCat 发来的：缺了的字段用默认值，多出来的字段不管。
+    /// 以后给名片加字段，新旧版本之间照样串得了门（只加不删，新字段都要能缺省）
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decodeIfPresent(String.self, forKey: .name) ?? ""
+        breed = try values.decodeIfPresent(String.self, forKey: .breed) ?? ""
+        coat = try values.decodeIfPresent(String.self, forKey: .coat) ?? ""
+        eye = try values.decodeIfPresent(String.self, forKey: .eye) ?? ""
+        petID = try values.decodeIfPresent(String.self, forKey: .petID)
+        accessory = try values.decodeIfPresent(String.self, forKey: .accessory) ?? ""
+    }
+
     /// 去掉换行、制表符这些控制字符和首尾空白，太长的截断
     static func cleanName(_ raw: String) -> String {
         let oneLine = String(raw.unicodeScalars.map { scalar in
@@ -43,15 +68,19 @@ struct CatProfile: Codable, Equatable {
 
 /// 串门时两边来回发的消息。客人（guest）是出门的那只猫的主人，主人家（host）是被串门的那台电脑：
 ///
-///     客人 → knock（我想来串门，这是我的名片）
-///     主人家 → welcome（来吧）/ busy（家里已经有客人了、或者自家猫也出门了）
+///     客人 → knock（我想来串门，这是我的名片、我说的是第几版协议）
+///     主人家 → welcome（来吧）/ busy（不方便：开会、客人太多、猫藏起来了……reason 里写着）
 ///     客人的猫走出自家屏幕 → enter（我出门了）→ 主人家屏幕边跳进来一只猫
 ///     客人家有急事 → recall（快回来）→ 主人家的客人猫跑出屏幕
 ///     客人猫离开主人家屏幕 → bye（它走了）→ 客人家的猫从屏幕边走回来
+///
+/// 兼容规则：只加不删。新加的关联值一律可选（旧版本发来的消息里没有它，解出来是 nil；旧版本收到多出来的字段直接忽略），
+/// 新加的消息类型旧版本解不开会丢掉，所以新流程要在对方的版本号够了时才用
 enum VisitMessage: Codable, Equatable {
-    case knock(profile: CatProfile)
+    case knock(profile: CatProfile, version: Int? = nil)
     case welcome
-    case busy
+    /// reason：VisitBusyReason 的原始值；不认识的原因当作「不方便」
+    case busy(reason: String? = nil)
     case enter
     case recall
     case bye
@@ -79,9 +108,38 @@ enum VisitMessage: Codable, Equatable {
     }
 }
 
+/// 主人家为什么不方便
+enum VisitBusyReason: String {
+    /// 在开会（可能在共享屏幕）
+    case meeting
+    /// 屏幕上客人太多了
+    case full
+    /// 主人把小猫藏起来了
+    case hidden
+    /// 主人关了串门
+    case off
+
+    /// 客人这边冒的气泡
+    func notice(host: String) -> String {
+        switch self {
+        case .meeting: return "「\(host)」那边正在开会，下次再去"
+        case .full: return "「\(host)」家客人太多了，下次再去"
+        case .hidden: return "「\(host)」的猫藏起来了，下次再去"
+        case .off: return "「\(host)」关了串门"
+        }
+    }
+
+    static func notice(_ raw: String?, host: String) -> String {
+        raw.flatMap(Self.init(rawValue:))?.notice(host: host) ?? "「\(host)」那边现在不方便，下次再去"
+    }
+}
+
 // MARK: - Bonjour
 
 enum VisitService {
+    /// 串门协议的版本：消息格式有不兼容的变化时才加一（敲门时带上，Bonjour 登记里也写着）
+    static let protocolVersion = 1
+    static let versionKey = "v"
     /// 局域网里互相发现用的 Bonjour 服务类型（Info.plist 的 NSBonjourServices 里也要写）
     static let type = "_coolcat._tcp"
     /// TXT 记录里的键：这只猫顶在头上的名字、这次启动的编号（认出自己，不去串自己的门）

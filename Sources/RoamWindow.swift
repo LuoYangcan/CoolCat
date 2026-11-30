@@ -42,6 +42,46 @@ final class RoamWindow: NSPanel {
     }
 }
 
+// MARK: - Visitor
+
+extension RoamWindow {
+    /// 串门来的客人猫：照它的名片画，头上顶着名字，摆到它现在的位置；它跳出屏幕了（回到「家」）就收起来
+    func show(_ roam: RoamDirector, as profile: CatProfile, petScale: CGFloat, time: CGFloat) {
+        let window = self
+        guard !roam.isHome else {
+            if window.isVisible { window.orderOut(nil) }
+            return
+        }
+        let anchor = roam.climbWallOnRight.map { CatRenderer.climbAnchor(wallOnRight: $0) } ?? CatRenderer.walkerFeet
+        window.place(feet: roam.pos, scale: petScale, anchor: anchor)
+        window.walkerView.visitor = profile
+        window.walkerView.nameTag = profile.displayName
+        window.walkerView.pose = CatRenderer.WalkerPose(
+            pose: roam.pose, phase: roam.gaitPhase, facing: roam.facing, air: roam.airProgress, time: time,
+            blink: time.truncatingRemainder(dividingBy: 3.7) < 0.13, peekEdge: roam.peekEdge,
+            peekReveal: roam.peekReveal,
+            sink: roam.sinkDepth, curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
+            shake: roam.shakeProgress, tap: roam.tapProgress, runBlend: roam.runBlend, moveBlend: roam.moveBlend,
+            crouchProgress: roam.crouchProgress, landProgress: roam.landProgress, skidding: roam.isSkidding,
+            turnScale: roam.turnScale
+        )
+        window.walkerView.clip = Self.visitorClip(for: roam, frame: window.frame, petScale: petScale)
+        window.walkerView.needsDisplay = true
+        if !window.isVisible { window.orderFrontRegardless() }
+    }
+
+    /// 屏幕边换算到画布坐标：跳进来、跳出去时屏幕外的部分不画
+    private static func visitorClip(for roam: RoamDirector, frame: CGRect,
+                                    petScale: CGFloat) -> (edge: RoamEdge, at: CGFloat)? {
+        guard let clip = roam.clipEdge else { return nil }
+        let unit = petScale * CatRenderer.walkerArtScale
+        switch clip.edge {
+        case .left, .right: return (clip.edge, (clip.at - frame.minX) / unit)
+        case .bottom: return (.bottom, CatRenderer.walkerCanvas.height - (clip.at - frame.minY) / unit)
+        }
+    }
+}
+
 final class RoamView: NSView {
     var pose = CatRenderer.WalkerPose(pose: .stand, phase: 0, facing: 1, air: 0, time: 0, blink: false)
     /// 沿屏幕边裁剪（画布坐标）：屏幕外的部分不画，多屏时不会画到隔壁屏上

@@ -16,8 +16,8 @@ final class VisitCompanion {
     var onNotice: ((String) -> Void)?
     /// 同事列表、网络状态变了（刷新菜单、设置）
     var onPeersChanged: (() -> Void)?
-    /// 现在不方便接待客人（开会：可能在共享屏幕）
-    var isInconvenient: (() -> Bool)?
+    /// 现在不方便接待客人的原因（开会：可能在共享屏幕；小猫藏起来了：客人猫根本画不出来）；nil = 方便
+    var busyReason: (() -> VisitBusyReason?)?
 
     /// 出门：敲门中、往屏幕边走、在同事那边
     private enum TripState {
@@ -67,25 +67,41 @@ final class VisitCompanion {
     private var playdate = PlaydateClock()
     /// 连进来的连接：自己存着，断了才放手（只靠回调里的弱引用，函数一返回连接就被释放，消息全收不到）
     private var incoming: [ObjectIdentifier: VisitLink] = [:]
+    /// 连进来还没敲门的连接是什么时候连上的：太久不敲门就关掉
+    private var awaitingKnock: [ObjectIdentifier: CFTimeInterval] = [:]
+    /// 超时检查用自己的定时器：小猫藏起来时每帧的循环停了，超时照样要算
+    private var ticker: Timer?
     var hasVisitors: Bool { !visitors.isEmpty }
 
     /// 敲门多久没人应就算了
     static let knockTimeout: CFTimeInterval = 8
     /// 往屏幕边走多久还没走出去（被什么事拦住了）就算了
     static let goingTimeout: CFTimeInterval = 40
-    /// 在同事那边最多待多久（对方一直没说「走了」，比如对方睡眠了）
-    static let awayTimeout: CFTimeInterval = 150
+    /// 在同事那边最多待多久（对方一直没说「走了」，比如对方睡眠了）。
+    /// 比主人家的 maxStay 多留 90 秒：客人到点时可能正在高处睡觉，醒来、爬下来、跑到屏幕边还要一阵
+    static let awayTimeout: CFTimeInterval = maxStay + 90
     /// 客人最多待多久：到点了就请它回去（留够和自家猫玩两三轮的时间）
     static let maxStay: CFTimeInterval = 120
     /// 回了来吧之后，等对方的猫走出它那边的屏幕最多等多久
     static let enterTimeout: CFTimeInterval = 60
     /// 屏幕上最多同时几只客人猫（不是限制串门，是免得十几只挤在一块屏幕上）
     static let maxGuests = 4
+    /// 连进来多久还不敲门就关掉（扫描工具、断了没说一声的连接）
+    static let knockWait: CFTimeInterval = 10
+    /// 最多同时开着几条连进来的连接
+    static let maxIncoming = 16
 
     init() {
         network.onPeersChanged = { [weak self] _ in self?.onPeersChanged?() }
         network.onStatusChanged = { [weak self] _ in self?.onPeersChanged?() }
         network.onIncoming = { [weak self] link in self?.accept(link) }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick(now: CACurrentMediaTime()) }
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
+    }
+
+    deinit {
+        ticker?.invalidate()
     }
 
     var peers: [VisitNetwork.Peer] { network.peers }
@@ -112,7 +128,7 @@ final class VisitCompanion {
         trip = Trip(state: .knocking, link: link, hostName: peer.name, since: CACurrentMediaTime())
         link.onMessage = { [weak self] message in self?.handleAsGuest(message) }
         link.onClose = { [weak self] in self?.tripEnded(notice: nil) }
-        link.send(.knock(profile: .mine))
+        link.send(.knock(profile: .mine, version: VisitService.protocolVersion))
     }
 
     /// 自己挑一位同事去串门（溜达时自己想去）
@@ -152,8 +168,8 @@ final class VisitCompanion {
             trip = current
             exitEdge = Bool.random() ? .left : .right
             onNotice?("🏠 去「\(current.hostName)」家串门啦")
-        case .busy:
-            tripEnded(notice: "「\(current.hostName)」那边正在开会，下次再去")
+        case .busy(let reason):
+            tripEnded(notice: VisitBusyReason.notice(reason, host: current.hostName))
         case .bye:
             tripEnded(notice: "🏠 从「\(current.hostName)」家串门回来啦")
         default:
@@ -173,10 +189,15 @@ final class VisitCompanion {
 
     // MARK: Guests
 
-    /// 有同事连进来：存住这条连接，等它敲门
+    /// 有同事连进来：存住这条连接，等它敲门（连进来的太多了就不接）
     private func accept(_ link: VisitLink) {
+        guard incoming.count < Self.maxIncoming else {
+            link.connection.cancel()
+            return
+        }
         let key = ObjectIdentifier(link)
         incoming[key] = link
+        awaitingKnock[key] = CACurrentMediaTime()
         link.onMessage = { [weak self, weak link] message in
             guard let self, let link else { return }
             self.handleAsHost(message, from: link)
@@ -184,6 +205,7 @@ final class VisitCompanion {
         link.onClose = { [weak self, weak link] in
             guard let self else { return }
             self.incoming[key] = nil
+            self.awaitingKnock[key] = nil
             self.pendingGuests[key] = nil
             if let link { self.markLeaving(link) }
         }
@@ -193,11 +215,14 @@ final class VisitCompanion {
     private func handleAsHost(_ message: VisitMessage, from link: VisitLink) {
         let key = ObjectIdentifier(link)
         switch message {
-        case .knock(let profile):
-            // 不用谁点同意：只有开会（可能在共享屏幕）、或者屏幕上已经挤满客人时才婉拒
+        case .knock(let profile, _):
+            awaitingKnock[key] = nil
+            // 不用谁点同意：只有关了串门、小猫藏起来了、在开会（可能在共享屏幕）、屏幕上已经挤满客人时才婉拒
             let crowded = visitors.count + pendingGuests.count >= Self.maxGuests
-            guard CatSettings.shared.visits, !crowded, !(isInconvenient?() ?? false) else {
-                link.send(.busy, thenClose: true)
+            let reason: VisitBusyReason? = !CatSettings.shared.visits ? .off
+                : (busyReason?() ?? (crowded ? .full : nil))
+            if let reason {
+                link.send(.busy(reason: reason.rawValue), thenClose: true)
                 return
             }
             pendingGuests[key] = PendingGuest(link: link, profile: profile, since: CACurrentMediaTime())
@@ -226,6 +251,19 @@ final class VisitCompanion {
         for index in visitors.indices where visitors[index].link === link {
             visitors[index].leaving = true
         }
+    }
+
+    /// 小猫藏起来了：每帧的循环停了，客人猫画不出来也走不动。自家猫叫回来，客人当场送走（告诉对方它走了）
+    func sendEveryoneHome() {
+        recall()
+        pendingGuests.values.forEach { $0.link.close() }
+        pendingGuests.removeAll()
+        for gone in visitors {
+            gone.link?.onClose = nil
+            gone.link?.send(.bye, thenClose: true)
+            gone.window.orderOut(nil)
+        }
+        visitors.removeAll()
     }
 
     /// 关了串门：客人都请回去
@@ -268,6 +306,11 @@ extension VisitCompanion {
         for (key, pending) in pendingGuests where now - pending.since > Self.enterTimeout {
             pending.link.close()
             pendingGuests[key] = nil
+        }
+        // 连进来一直不敲门：关掉
+        for (key, since) in awaitingKnock where now - since > Self.knockWait {
+            awaitingKnock[key] = nil
+            incoming[key]?.close()
         }
     }
 
@@ -347,43 +390,7 @@ extension VisitCompanion {
         let events = current.roam.update(dt: dt, world: world)
         current.speed = dt > 0 ? (current.roam.pos.x - before.x) / dt : 0
         visitors[index] = current
-        placeWindow(of: current, petScale: CatSettings.shared.scale, time: time)
+        current.window.show(current.roam, as: current.profile, petScale: CatSettings.shared.scale, time: time)
         return events
-    }
-
-    private func placeWindow(of current: Visitor, petScale: CGFloat, time: CGFloat) {
-        let roam = current.roam
-        let window = current.window
-        guard !roam.isHome else {
-            if window.isVisible { window.orderOut(nil) }
-            return
-        }
-        let anchor = roam.climbWallOnRight.map { CatRenderer.climbAnchor(wallOnRight: $0) } ?? CatRenderer.walkerFeet
-        window.place(feet: roam.pos, scale: petScale, anchor: anchor)
-        window.walkerView.visitor = current.profile
-        window.walkerView.nameTag = current.profile.displayName
-        window.walkerView.pose = CatRenderer.WalkerPose(
-            pose: roam.pose, phase: roam.gaitPhase, facing: roam.facing, air: roam.airProgress, time: time,
-            blink: time.truncatingRemainder(dividingBy: 3.7) < 0.13, peekEdge: roam.peekEdge,
-            peekReveal: roam.peekReveal,
-            sink: roam.sinkDepth, curl: roam.napCurl, asleep: roam.napAsleep, hunting: roam.isPlaying,
-            shake: roam.shakeProgress, tap: roam.tapProgress, runBlend: roam.runBlend, moveBlend: roam.moveBlend,
-            crouchProgress: roam.crouchProgress, landProgress: roam.landProgress, skidding: roam.isSkidding,
-            turnScale: roam.turnScale
-        )
-        window.walkerView.clip = Self.clip(for: roam, frame: window.frame, petScale: petScale)
-        window.walkerView.needsDisplay = true
-        if !window.isVisible { window.orderFrontRegardless() }
-    }
-
-    /// 屏幕边换算到画布坐标：跳进来、跳出去时屏幕外的部分不画
-    private static func clip(for roam: RoamDirector, frame: CGRect,
-                             petScale: CGFloat) -> (edge: RoamEdge, at: CGFloat)? {
-        guard let clip = roam.clipEdge else { return nil }
-        let unit = petScale * CatRenderer.walkerArtScale
-        switch clip.edge {
-        case .left, .right: return (clip.edge, (clip.at - frame.minX) / unit)
-        case .bottom: return (.bottom, CatRenderer.walkerCanvas.height - (clip.at - frame.minY) / unit)
-        }
     }
 }

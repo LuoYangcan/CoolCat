@@ -116,6 +116,9 @@ final class VisitNetwork {
             return
         }
         advertisedName = name
+        // 上次的监听坏了、搜索还留着：先关掉，不然两个搜索同时往同事列表里写
+        browser?.cancel()
+        browser = nil
         do {
             let listener = try NWListener(using: .tcp)
             listener.service = makeService(name: name)
@@ -162,9 +165,11 @@ final class VisitNetwork {
     private func listenerChanged(_ state: NWListener.State) {
         switch state {
         case .failed(let error):
-            // 监听坏了：放手，关掉再打开串门就会重来
+            // 监听坏了：监听和搜索一起放手，关掉再打开串门（或者改个名字）就会整套重来
             listener?.cancel()
             listener = nil
+            browser?.cancel()
+            browser = nil
             problem = Self.describe(error)
         case .ready:
             if listener != nil, browser != nil { problem = nil }
@@ -210,13 +215,17 @@ final class VisitNetwork {
         var txt = NWTXTRecord()
         txt[VisitService.nameKey] = name
         txt[VisitService.idKey] = myID
+        txt[VisitService.versionKey] = String(VisitService.protocolVersion)
         return NWListener.Service(name: "CoolCat-\(myID)", type: VisitService.type, domain: nil, txtRecord: txt)
     }
 
     private func updatePeers(_ results: Set<NWBrowser.Result>) {
         var found: [Peer] = []
+        var seen: Set<String> = []
         for result in results {
-            guard case .bonjour(let txt) = result.metadata, let id = txt[VisitService.idKey], id != myID else {
+            // 同一台 Mac 同时连着 Wi-Fi 和网线：每张网卡各报一次，只留一个
+            guard case .bonjour(let txt) = result.metadata, let id = txt[VisitService.idKey], id != myID,
+                  seen.insert(id).inserted else {
                 continue
             }
             // 名字是局域网里别人登记的：清理、截断，空了就叫「同事的猫」
